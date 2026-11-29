@@ -2,55 +2,80 @@
 
 > **VIBE CODED PROTOTYPE. I MAKE NO GUARANTEES. FUCK YOU.**
 
-Sort your meme collection using local AI vision models.
+Sort your meme collection using AI vision models, with stable meme IDs, review mode, and full undo.
 
-Phat Doinks uses [Ollama](https://ollama.com) to classify images (and videos) into categories you define, then moves them into folders. Everything runs locally on your machine — no cloud APIs, no data leaves your box.
+Phat Doinks uses **OpenAI** (or OpenAI-compatible APIs), local **[Ollama](https://ollama.com)**, or **Claude** to classify images and videos into categories you define, optionally rename them with descriptive slugs/IDs, and track everything in local SQLite databases.
 
 ## Requirements
 
 - **Python 3.11+**
-- **[Ollama](https://ollama.com)** installed and running
-- A vision model pulled in Ollama (e.g. `ollama pull llama3.2-vision`)
+- One vision backend:
+  - **OpenAI API key** (`OPENAI_API_KEY`) — fastest and works without a GPU (default)
+  - **[Ollama](https://ollama.com)** running locally with a vision model (e.g. `ollama pull llama3.2-vision`) — free & fully local
+  - **Anthropic API key** (`ANTHROPIC_API_KEY`) — requires the `[claude]` extra
+- **Optional:** **[ffmpeg](https://ffmpeg.org/)** (`ffmpeg` + `ffprobe` on `PATH`) if your folder contains videos (`.mp4`, `.webm`, `.mov`, etc.)
 
-### GPU Notes
+### Local GPU Notes (Ollama)
 
-- `llama3.2-vision` (11B) works well but needs ~11GB — if your VRAM is under that it'll split across GPU/CPU automatically
-- `gemma3:4b` fits in 8GB VRAM but accuracy suffers with many categories
-- `qwen2.5vl` models currently have no CUDA support in Ollama (CPU only)
+- `llama3.2-vision` (11B) works well and needs ~11 GB VRAM (splits across GPU/CPU automatically if you have less)
+- `gemma3:4b` fits in 8 GB VRAM, though accuracy drops if you define too many categories
+- `qwen2.5vl` support varies by Ollama build — test with `--dry-run --limit 10` first
 
 ## Install
 
+CLI only:
+
 ```bash
-pip install git+https://github.com/KRYPTOKORE/phat-doinks.git
+pip install git+https://github.com/shameless-vibecoder/phat-doinks.git
 ```
 
-For the GUI (recommended):
+With the GUI (recommended):
 
 ```bash
-pip install "phat-doinks[gui] @ git+https://github.com/KRYPTOKORE/phat-doinks.git"
+pip install "phat-doinks[gui] @ git+https://github.com/shameless-vibecoder/phat-doinks.git"
+```
+
+With GUI + Claude support:
+
+```bash
+pip install "phat-doinks[gui,claude] @ git+https://github.com/shameless-vibecoder/phat-doinks.git"
 ```
 
 Or clone and install locally:
 
 ```bash
-git clone https://github.com/KRYPTOKORE/phat-doinks.git
+git clone https://github.com/shameless-vibecoder/phat-doinks.git
 cd phat-doinks
 pip install -e ".[gui]"
 ```
 
 ## Quick Start
 
-```bash
-# 1. Make sure Ollama is running with a vision model
-ollama pull llama3.2-vision
+### Option A: GUI (easiest)
 
-# 2. Initialize your meme folder
+```bash
+phat-doinks gui ~/memes
+```
+
+Opening any folder in the GUI automatically creates `.meme-sorter/config.toml` and `.meme-sorter/categories.toml` if missing. Pick **OpenAI**, **Ollama (Local)**, or **Claude** in the toolbar, check **Dry run** with a small **Limit** (e.g. `10`) to preview first, then click **Start**.
+
+### Option B: CLI
+
+```bash
+# 1. Initialize default config & categories in your meme folder
 phat-doinks init ~/memes
 
-# 3. Launch the GUI
-phat-doinks gui ~/memes
+# 2. Configure a backend:
+#    Hosted OpenAI:
+export OPENAI_API_KEY=...
+#    Or local Ollama (no API key needed):
+#    ollama pull llama3.2-vision
 
-# Or sort from the command line
+# 3. Preview on a small batch first (dry run touches zero files or DB state)
+phat-doinks sort ~/memes --dry-run --limit 20
+#    (or with Ollama: phat-doinks sort ~/memes --backend ollama --dry-run --limit 20)
+
+# 4. Sort for real
 phat-doinks sort ~/memes
 ```
 
@@ -58,60 +83,93 @@ phat-doinks sort ~/memes
 
 | Command | Description |
 |---------|-------------|
-| `phat-doinks init [PATH]` | Initialize a meme directory with config files |
-| `phat-doinks sort [PATH]` | Classify and move unsorted files into category folders |
-| `phat-doinks recheck [PATH]` | Re-classify files already in category folders |
-| `phat-doinks status [PATH]` | Show file counts per category |
-| `phat-doinks undo [PATH]` | Revert the last sort/recheck run |
-| `phat-doinks config [PATH]` | Show or edit configuration |
+| `phat-doinks init [PATH]` | Initialize a meme directory with default config and categories |
+| `phat-doinks sort [PATH]` | Classify and move unsorted files in the root folder into category folders |
+| `phat-doinks recheck [PATH]` | Re-classify files already inside category folders |
+| `phat-doinks status [PATH]` | Show file counts per category (including nested folders) |
+| `phat-doinks undo [PATH]` | Revert the last run and restore original filenames & paths |
+| `phat-doinks config [PATH]` | Show or edit (`--edit`) configuration |
 | `phat-doinks gui [PATH]` | Launch the graphical interface |
+| `phat-doinks stage [PATH]` | Optional: move/copy a random sample from `# Dump/` into the meme root |
+| `phat-doinks tag [PATH] ID TAGS...` | Attach manual tags to a meme by stable ID (e.g. `[#000123]` or `123`) |
 
 ### Useful Flags
 
 ```bash
-# Preview what would happen without moving anything
-phat-doinks sort ~/memes --dry-run
+# Preview without moving files or writing DB state
+phat-doinks sort ~/memes --dry-run --limit 20
 
-# Only process 20 files
-phat-doinks sort ~/memes --limit 20
+# Switch backend or model on the fly
+phat-doinks sort ~/memes --backend ollama --model llama3.2-vision
+phat-doinks sort ~/memes --backend openai --model gpt-5.4-mini
+phat-doinks sort ~/memes --backend claude
+
+# Keep original filenames instead of renaming to [#000001]slug.ext
+phat-doinks sort ~/memes --filename-mode keep
 
 # Resume an interrupted run
 phat-doinks sort ~/memes --resume
 
-# Use a different model
-phat-doinks sort ~/memes --model gemma3:4b
-
 # Recheck only one category folder
 phat-doinks recheck ~/memes --folder Gaming
 
-# Undo a specific run
-phat-doinks undo ~/memes --run-id <id>
+# Preview or execute undo (restores exact original filenames)
+phat-doinks undo ~/memes --dry-run
+phat-doinks undo ~/memes
 ```
 
 ## Configuration
 
-After `init`, your meme directory gets a `.meme-sorter/` folder with two config files:
+After `init` (or opening a folder in the GUI), your meme directory gets a `.meme-sorter/` folder with `config.toml`, `categories.toml`, and local SQLite databases (`state.db`, `library.db`).
 
-### config.toml
+### `config.toml`
 
 ```toml
+# Vision backend: "openai", "ollama", or "claude"
+backend = "openai"
+
+[openai]
+model = "gpt-5.4-mini"
+base_url = "https://api.openai.com/v1"
+max_tokens = 700
+temperature = 0.0
+retries = 1
+image_detail = "low"
+
 [ollama]
 endpoint = "http://localhost:11434"
 model = "llama3.2-vision"
 timeout = 120
 temperature = 0.1
-max_tokens = 100
+max_tokens = 700
 retries = 2
+
+[claude]
+model = "claude-haiku-4-5-20251001"
+max_tokens = 700
+temperature = 0.0
+retries = 1
 
 [processing]
 workers = 3
+save_interval = 25
+# "id_slug" -> [#000001]cat_holding_beer.jpg
+# "slug"    -> cat_holding_beer.jpg
+# "keep"    -> keep original filename
+filename_mode = "id_slug"
 image_extensions = ["jpg", "jpeg", "png", "gif", "bmp", "tiff", "webp"]
 video_extensions = ["mp4", "webm", "mov", "mkv", "avi"]
+
+[video]
+num_frames = 4
+thumbnail_size = 512
 ```
 
-### categories.toml
+For OpenAI-compatible servers (OpenRouter, LM Studio, llama.cpp, vLLM), set `[openai].base_url` to that server's `/v1` URL — Phat Doinks automatically falls back to `/chat/completions` if `/responses` isn't supported.
 
-Define your own categories — each one gets a name, description (used in the AI prompt), and priority:
+### `categories.toml`
+
+Define your own categories — each gets a name, description (shown directly to the vision model), priority, and optional `parent` nesting or `references` overrides:
 
 ```toml
 default_category = "Shitpost"
@@ -122,48 +180,41 @@ preamble = """
 Your custom instructions for the model go here.
 """
 
-[categories.Animals]
-description = "Any meme featuring animals: cats, dogs, birds, etc."
-priority = 5
-
 [categories.Gaming]
-description = "Video game memes, game screenshots, gaming culture."
-priority = 5
+description = "Video game memes, game screenshots, and gaming culture."
+priority = 6
+
+# Optional nested folder (creates Gaming/FromSoft/) with reference overrides:
+[categories.FromSoft]
+description = "Dark Souls, Elden Ring, Bloodborne, Sekiro, and Armored Core memes."
+priority = 10
+parent = "Gaming"
+references = ["FromSoft", "Dark Souls", "Elden Ring", "Bloodborne"]
 
 [categories.NSFW]
-description = "Explicit sexual imagery, nudity, hentai."
+description = "Explicit sexual imagery or nudity. Judge by visual content only."
 priority = 100
 ```
 
-Higher priority numbers are checked first. The `default_category` is the fallback when nothing else fits. Non-memes (personal photos, wallpapers, etc.) go into the `non_meme_folder`.
+Higher `priority` numbers appear earlier in the prompt. `default_category` is the catch-all fallback, and non-memes (wallpapers, plain photos, utility screenshots) go into `non_meme_folder`.
 
-## How It Works
+## Safety & How It Works
 
-1. Dumps unsorted images from your meme folder root
-2. Sends each to Ollama with a prompt built from your categories
-3. Model returns `{"category": "Category Name"}` as JSON
-4. Files get moved into the matching folder
-5. Everything is tracked in a local SQLite database so you can undo or resume
-
-Videos are handled by extracting frames, stitching them into a grid, and sending that to the model.
+1. Scans unsorted media files in the root of your meme folder
+2. Encodes each image (converting BMP/TIFF/GIF as needed, downscaling large files, and stitching video frames via `ffmpeg`)
+3. Sends it to your chosen vision backend with a prompt built from `categories.toml`
+4. Moves matched files into their category folder (respecting `filename_mode` and never overwriting existing files)
+5. **Errors never move files:** if an image fails to read or classify, it stays untouched in place; setup/auth errors (missing API key, Ollama not running, missing model, 401/429) stop the run immediately
+6. **Dry runs are side-effect-free:** `--dry-run` creates no folders, moves no files, and writes no database state
+7. **Undo restores original filenames and paths:** `phat-doinks undo` (or **Undo Last Run** in the GUI) reverts moves back to their exact source paths and updates `library.db`
 
 ## The GUI
 
-The GUI gives you:
-- Live image preview as files are classified
-- Model selection dropdown (auto-detects models from Ollama)
-- Start/stop controls, dry-run toggle, file limit
-- Progress bar with speed and ETA
-- Log panel showing every classification decision
-- Settings dialog for all config options
-
-## Tips
-
-- **Start with a dry run** to see how the model classifies things before committing
-- **Fewer categories = better accuracy** — 15-20 is a sweet spot for 11B models
-- **Write specific category descriptions** — the model sees them directly in the prompt, vague descriptions produce vague results
-- **Use `recheck`** after tuning categories to re-sort files that may have been miscategorized
-- **`undo` is your friend** — every run can be fully reverted
+- Backend switcher for **OpenAI**, **Ollama (Local)** (with auto-detected model dropdown), and **Claude**
+- Masked session-only API key input (never written to `config.toml`)
+- Live image/GIF preview, category count table (with nested folder support), progress bar, and log panel
+- **Review** dialog after runs for inspecting and reassigning low-confidence or reference-overridden items (with video playback and persistent manual overrides)
+- **Categories** editor (including parent folders and reference overrides) and tabbed **Settings** dialog
 
 ## License
 

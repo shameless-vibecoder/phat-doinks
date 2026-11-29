@@ -1,3 +1,3 @@
-"""Meme Sorter - Sort your meme collection using local AI vision models."""
+"""Phat Doinks -- sort your meme collection using AI vision models."""
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"

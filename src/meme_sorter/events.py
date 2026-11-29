@@ -15,6 +15,9 @@ class FileProcessed:
     moved: bool
     error: str | None = None
     dest_path: Path | None = None
+    confidence: float | None = None
+    visual_summary: str | None = None
+    raw_category: str | None = None
 
 
 @dataclass

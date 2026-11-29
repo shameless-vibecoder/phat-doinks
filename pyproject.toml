@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "phat-doinks"
-version = "1.0.0"
-description = "Sort your meme collection using local AI vision models"
+version = "1.1.0"
+description = "Sort your meme collection using AI vision models (OpenAI, Ollama, or Claude)"
 requires-python = ">=3.11"
 license = "MIT"
 readme = "README.md"
@@ -19,7 +19,6 @@ dependencies = [
 [project.optional-dependencies]
 gui = ["PySide6>=6.5"]
 claude = ["anthropic>=0.40"]
-nsfw = ["opennsfw2"]
 dev = ["pytest", "ruff"]
 
 [project.scripts]
@@ -30,4 +29,4 @@ meme-sorter = "meme_sorter.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-meme_sorter = ["../../defaults/*.toml", "../../assets/*"]
+meme_sorter = ["defaults/*.toml", "assets/*"]

@@ -1,0 +1,88 @@
+default_category = "Shitpost"
+non_meme_folder = "# Not Memes"
+
+[prompt_rules]
+preamble = """
+Look at this image and categorize it for a personal meme archive.
+
+Almost everything here is a meme or internet ephemera, but some files are plain photos,
+wallpapers, scans, or informational screenshots. If an image has humor, irony, meme context,
+recognizable internet-post energy, or is being saved for entertainment, count it as a meme.
+
+Pick the most specific category available. Use Shitpost only as a last resort.
+Use Not a Meme only when the image genuinely lacks meme or entertainment context.
+"""
+
+# Optional per-category fields you can add:
+#   parent = "Gaming"                           # nests folder under Gaming/<Category>
+#   references = ["Dark Souls", "Elden Ring"]   # high-confidence reference overrides
+
+[categories.NSFW]
+description = "The image itself contains explicit sexual imagery or nudity. Judge by visual content only."
+priority = 100
+
+[categories.4chan]
+description = "Screenshots of 4chan or imageboard posts, including greentexts and imageboard UI."
+priority = 8
+references = ["4chan", "4channel", "greentext"]
+
+[categories.Discord]
+description = "Screenshots showing Discord UI elements: colored usernames with timestamps, dark chat background, message bubbles, or reaction bars."
+priority = 8
+references = ["Discord"]
+
+[categories."Social Media"]
+description = "Screenshots of Twitter/X, Reddit, Tumblr, Instagram, Facebook, or YouTube posts, threads, replies, or comments showing platform UI."
+priority = 7
+
+[categories.Animals]
+description = "Memes centered on real animals (cats, dogs, birds, frogs, etc.). Fictional animal-like characters from games or anime belong in Gaming or Anime and Manga, NOT here."
+priority = 6
+
+[categories."Anime and Manga"]
+description = "Memes in an anime or manga art style, anime screenshots, or manga panels. Western cartoons and pixel art do NOT belong here."
+priority = 6
+
+[categories.Gaming]
+description = "Video game memes, game screenshots, and gaming culture."
+priority = 6
+
+[categories."Film and TV"]
+description = "Memes or images built around movies, television, or live-action shows."
+priority = 6
+
+[categories."History and Politics"]
+description = "Political memes, historical memes, ideological jokes, or political screenshots."
+priority = 6
+
+[categories.Music]
+description = "Music memes, musician memes, album-cover jokes, or music-culture screenshots."
+priority = 6
+
+[categories."Tech and Programming"]
+description = "Programming memes, software jokes, retro tech, Linux, code screenshots, or IT humor. Must contain humor or meme context."
+priority = 6
+
+[categories.Food]
+description = "Food memes, cooking humor, restaurant memes, or cursed food photos."
+priority = 6
+
+[categories.Sports]
+description = "Sports memes, athlete humor, or sports-culture screenshots."
+priority = 6
+
+[categories.Wholesome]
+description = "Heartwarming, wholesome, or genuinely feel-good memes."
+priority = 5
+
+[categories.Cursed]
+description = "Genuinely unsettling, uncanny, or disturbing images where that unsettling quality is the main point."
+priority = 5
+
+[categories.Reaction]
+description = "General-purpose reaction images and expressive reaction shots that do not fit a stronger specific category."
+priority = 4
+
+[categories.Shitpost]
+description = "Last-resort bucket for memes that are clearly memes but do not fit any stronger category."
+priority = 0

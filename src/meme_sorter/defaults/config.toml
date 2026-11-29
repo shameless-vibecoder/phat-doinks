@@ -1,0 +1,39 @@
+# Vision backend: "openai", "ollama", or "claude"
+backend = "openai"
+
+[openai]
+model = "gpt-5.4-mini"
+base_url = "https://api.openai.com/v1"
+max_tokens = 700
+temperature = 0.0
+retries = 1
+image_detail = "low"
+
+[ollama]
+endpoint = "http://localhost:11434"
+model = "llama3.2-vision"
+timeout = 120
+temperature = 0.1
+max_tokens = 700
+retries = 2
+
+[claude]
+model = "claude-haiku-4-5-20251001"
+max_tokens = 700
+temperature = 0.0
+retries = 1
+
+[processing]
+workers = 3
+save_interval = 25
+# Filename mode for sorted files:
+#   "id_slug" -> [#000001]cat_holding_beer.jpg (stable ID + AI slug)
+#   "slug"    -> cat_holding_beer.jpg (AI slug only)
+#   "keep"    -> keep original filename
+filename_mode = "id_slug"
+image_extensions = ["jpg", "jpeg", "png", "gif", "bmp", "tiff", "webp"]
+video_extensions = ["mp4", "webm", "mov", "mkv", "avi"]
+
+[video]
+num_frames = 4
+thumbnail_size = 512

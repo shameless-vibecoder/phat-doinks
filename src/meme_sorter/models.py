@@ -3,11 +3,17 @@
 from dataclasses import dataclass, field
 
 
+VALID_BACKENDS = ("openai", "ollama", "claude")
+VALID_FILENAME_MODES = ("id_slug", "slug", "keep")
+
+
 @dataclass
 class Category:
     name: str
     description: str = ""
     priority: int = 5
+    references: list[str] = field(default_factory=list)
+    parent: str | None = None
 
 
 @dataclass
@@ -16,7 +22,7 @@ class OllamaConfig:
     model: str = "llama3.2-vision"
     timeout: int = 120
     temperature: float = 0.1
-    max_tokens: int = 100
+    max_tokens: int = 700
     retries: int = 2
 
 
@@ -24,15 +30,27 @@ class OllamaConfig:
 class ClaudeConfig:
     api_key: str = ""
     model: str = "claude-haiku-4-5-20251001"
-    max_tokens: int = 150
+    max_tokens: int = 700
     temperature: float = 0.0
     retries: int = 1
+
+
+@dataclass
+class OpenAIConfig:
+    api_key: str = ""
+    model: str = "gpt-5.4-mini"
+    base_url: str = "https://api.openai.com/v1"
+    max_tokens: int = 700
+    temperature: float = 0.0
+    retries: int = 1
+    image_detail: str = "low"
 
 
 @dataclass
 class ProcessingConfig:
     workers: int = 3
     save_interval: int = 25
+    filename_mode: str = "id_slug"  # "id_slug", "slug", or "keep"
     image_extensions: list[str] = field(
         default_factory=lambda: ["jpg", "jpeg", "png", "gif", "bmp", "tiff", "webp"]
     )
@@ -51,7 +69,8 @@ class VideoConfig:
 class AppConfig:
     ollama: OllamaConfig = field(default_factory=OllamaConfig)
     claude: ClaudeConfig = field(default_factory=ClaudeConfig)
-    backend: str = "ollama"  # "ollama" or "claude"
+    openai: OpenAIConfig = field(default_factory=OpenAIConfig)
+    backend: str = "openai"  # "openai", "ollama", or "claude"
     processing: ProcessingConfig = field(default_factory=ProcessingConfig)
     video: VideoConfig = field(default_factory=VideoConfig)
     default_category: str = "Shitpost"
@@ -67,3 +86,9 @@ class ClassificationResult:
     error: str | None = None
     filename: str | None = None
     fatal: bool = False
+    confidence: float | None = None
+    visual_summary: str | None = None
+    ui_platform: str | None = None
+    ocr_text: list[str] = field(default_factory=list)
+    reference_candidates: list[dict] = field(default_factory=list)
+    raw_result: dict = field(default_factory=dict)

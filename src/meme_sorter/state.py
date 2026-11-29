@@ -1,10 +1,10 @@
 """SQLite state store for tracking progress and supporting undo."""
 
+from datetime import datetime, timezone
+from pathlib import Path
 import sqlite3
 import threading
 import uuid
-from datetime import datetime, timezone
-from pathlib import Path
 
 
 class StateStore:
@@ -13,7 +13,6 @@ class StateStore:
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self._local = threading.local()
         self._lock = threading.Lock()
-        # Init schema on the creating thread
         conn = self._get_conn()
         self._init_schema_on(conn)
 
@@ -118,6 +117,19 @@ class StateStore:
             )
             conn.commit()
 
+    def clear_processed(self, file_paths: list[str]):
+        """Remove entries from processing_state (used during undo)."""
+        if not file_paths:
+            return
+        placeholders = ",".join("?" * len(file_paths))
+        with self._lock:
+            conn = self._get_conn()
+            conn.execute(
+                f"DELETE FROM processing_state WHERE file_path IN ({placeholders})",
+                file_paths,
+            )
+            conn.commit()
+
     def record_move(
         self,
         run_id: str,
@@ -137,18 +149,18 @@ class StateStore:
             conn.commit()
 
     def get_undo_batch(self, run_id: str | None = None) -> list[dict]:
-        """Get moves to undo. If no run_id, gets the latest run."""
+        """Get moves to undo. If no run_id, picks the latest run with active moves."""
         conn = self._get_conn()
         if not run_id:
             row = conn.execute(
-                "SELECT run_id FROM runs ORDER BY started_at DESC LIMIT 1"
+                "SELECT run_id FROM moves WHERE undone=0 ORDER BY id DESC LIMIT 1"
             ).fetchone()
             if not row:
                 return []
             run_id = row["run_id"]
 
         rows = conn.execute(
-            """SELECT id, source_path, dest_path, category
+            """SELECT id, run_id, source_path, dest_path, category
                FROM moves WHERE run_id=? AND undone=0
                ORDER BY id DESC""",
             (run_id,),
