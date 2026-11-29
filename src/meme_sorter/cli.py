@@ -10,6 +10,7 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
+from meme_sorter import __version__
 from meme_sorter.config import (
     CONFIG_FILENAME,
     build_app_config,
@@ -116,7 +117,7 @@ def _make_cli_bus(console: Console) -> EventBus:
 
 
 @click.group()
-@click.version_option()
+@click.version_option(version=__version__, prog_name="phat-doinks")
 def main():
     """Phat Doinks -- sort your meme collection using AI vision models."""
 

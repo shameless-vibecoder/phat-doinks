@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import sys
 import tomllib
 
 from meme_sorter.models import (
@@ -30,18 +31,37 @@ def get_state_dir(meme_dir: Path) -> Path:
     return meme_dir / STATE_DIR_NAME
 
 
+def _frozen_package_path(*parts: str) -> Path | None:
+    """Resolve bundled data path when running inside a PyInstaller frozen binary."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidate = Path(meipass).joinpath("meme_sorter", *parts)
+        if candidate.exists():
+            return candidate
+    return None
+
+
 def get_defaults_dir() -> Path:
     """Return the packaged defaults directory."""
+    frozen = _frozen_package_path("defaults")
+    if frozen is not None:
+        return frozen
     return Path(__file__).parent / "defaults"
 
 
 def read_default_text(filename: str) -> str:
     """Read a bundled default TOML file from package resources."""
+    frozen = _frozen_package_path("defaults", filename)
+    if frozen is not None:
+        return frozen.read_text(encoding="utf-8")
     return resources.files("meme_sorter").joinpath("defaults", filename).read_text(encoding="utf-8")
 
 
 def read_asset_bytes(filename: str) -> bytes | None:
     """Read a bundled asset file from package resources, or None if missing."""
+    frozen = _frozen_package_path("assets", filename)
+    if frozen is not None:
+        return frozen.read_bytes()
     try:
         return resources.files("meme_sorter").joinpath("assets", filename).read_bytes()
     except (FileNotFoundError, OSError):

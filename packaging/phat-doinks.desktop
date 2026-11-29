@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Phat Doinks
+Comment=Sort your meme collection using AI vision models
+Exec=phat-doinks
+Icon=phat-doinks
+Categories=Utility;
+Terminal=false

@@ -6,13 +6,24 @@ Sort your meme collection using AI vision models, with stable meme IDs, review m
 
 Phat Doinks uses **OpenAI** (or OpenAI-compatible APIs), local **[Ollama](https://ollama.com)**, or **Claude** to classify images and videos into categories you define, optionally rename them with descriptive slugs/IDs, and track everything in local SQLite databases.
 
+## Download (No Python Needed)
+
+Grab the standalone binary for your OS from the **[Latest GitHub Release](https://github.com/shameless-vibecoder/phat-doinks/releases/latest)**:
+
+- **Linux:** `PhatDoinks-x86_64.AppImage` — `chmod +x PhatDoinks-x86_64.AppImage`, then double-click to open the GUI (or run `./PhatDoinks-x86_64.AppImage sort ~/memes` in a terminal)
+- **Windows:** `PhatDoinks-windows-x86_64.exe` — double-click to launch the GUI
+- **macOS (Apple Silicon):** `PhatDoinks-macos-arm64.zip` — unzip and open `Phat Doinks.app`
+
+All standalone builds bundle the GUI and all three backends (OpenAI, Ollama, Claude).
+
 ## Requirements
 
-- **Python 3.11+**
+- **Standalone binary / AppImage:** no Python needed — just one vision backend below (and optional `ffmpeg` on `PATH` for videos)
+- **Installing from source:** **Python 3.11+**
 - One vision backend:
   - **OpenAI API key** (`OPENAI_API_KEY`) — fastest and works without a GPU (default)
   - **[Ollama](https://ollama.com)** running locally with a vision model (e.g. `ollama pull llama3.2-vision`) — free & fully local
-  - **Anthropic API key** (`ANTHROPIC_API_KEY`) — requires the `[claude]` extra
+  - **Anthropic API key** (`ANTHROPIC_API_KEY`) — bundled in releases, or install `[claude]` extra from source
 - **Optional:** **[ffmpeg](https://ffmpeg.org/)** (`ffmpeg` + `ffprobe` on `PATH`) if your folder contains videos (`.mp4`, `.webm`, `.mov`, etc.)
 
 ### Local GPU Notes (Ollama)
@@ -21,7 +32,7 @@ Phat Doinks uses **OpenAI** (or OpenAI-compatible APIs), local **[Ollama](https:
 - `gemma3:4b` fits in 8 GB VRAM, though accuracy drops if you define too many categories
 - `qwen2.5vl` support varies by Ollama build — test with `--dry-run --limit 10` first
 
-## Install
+## Install from Source (Python)
 
 CLI only:
 
@@ -215,6 +226,18 @@ Higher `priority` numbers appear earlier in the prompt. `default_category` is th
 - Live image/GIF preview, category count table (with nested folder support), progress bar, and log panel
 - **Review** dialog after runs for inspecting and reassigning low-confidence or reference-overridden items (with video playback and persistent manual overrides)
 - **Categories** editor (including parent folders and reference overrides) and tabbed **Settings** dialog
+
+## Building Standalone Binaries Locally
+
+```bash
+pip install -e ".[gui,claude]" pyinstaller
+
+# Linux AppImage -> dist/PhatDoinks-x86_64.AppImage
+bash packaging/build-appimage.sh
+
+# Single-file binary (Linux or Windows)
+PHAT_DOINKS_MODE=onefile pyinstaller --noconfirm --clean packaging/phat-doinks.spec
+```
 
 ## License
 

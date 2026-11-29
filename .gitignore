@@ -15,3 +15,5 @@ venv/
 *.db-wal
 .meme-sorter/
 .pytest_cache/
+AppDir/
+*.AppImage
