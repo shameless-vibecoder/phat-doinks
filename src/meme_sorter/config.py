@@ -12,6 +12,7 @@ from meme_sorter.models import (
     AppConfig,
     Category,
     ClaudeConfig,
+    LocalOpenAIConfig,
     OllamaConfig,
     OpenAIConfig,
     ProcessingConfig,
@@ -74,6 +75,8 @@ def get_backend_model(config: AppConfig) -> str:
         return config.openai.model
     if config.backend == "claude":
         return config.claude.model
+    if config.backend == "local":
+        return config.local.model
     return config.ollama.model
 
 
@@ -184,6 +187,19 @@ def build_app_config(
                 retries=int(ollama.get("retries", config.ollama.retries)),
             )
 
+        local = raw.get("local", {})
+        if local:
+            config.local = LocalOpenAIConfig(
+                base_url=local.get("base_url", config.local.base_url),
+                model=local.get("model", config.local.model),
+                api_key=local.get("api_key", config.local.api_key),
+                timeout=int(local.get("timeout", config.local.timeout)),
+                temperature=float(local.get("temperature", config.local.temperature)),
+                max_tokens=int(local.get("max_tokens", config.local.max_tokens)),
+                retries=int(local.get("retries", config.local.retries)),
+                image_detail=local.get("image_detail", config.local.image_detail),
+            )
+
         proc = raw.get("processing", {})
         if proc:
             filename_mode = proc.get("filename_mode", config.processing.filename_mode)
@@ -259,6 +275,8 @@ def build_app_config(
                 config.openai.model = model_override
             elif config.backend == "claude":
                 config.claude.model = model_override
+            elif config.backend == "local":
+                config.local.model = model_override
             else:
                 config.ollama.model = model_override
 
@@ -266,6 +284,8 @@ def build_app_config(
         if endpoint_override:
             if config.backend == "openai":
                 config.openai.base_url = endpoint_override
+            elif config.backend == "local":
+                config.local.base_url = endpoint_override
             else:
                 config.ollama.endpoint = endpoint_override
 
@@ -320,16 +340,19 @@ def save_config(
 
     stored_openai_key = ""
     stored_claude_key = ""
+    stored_local_key = ""
     if preserve_stored_keys and config_path.exists():
         try:
             existing = load_config(config_path)
             stored_openai_key = str(existing.get("openai", {}).get("api_key", ""))
             stored_claude_key = str(existing.get("claude", {}).get("api_key", ""))
+            stored_local_key = str(existing.get("local", {}).get("api_key", ""))
         except Exception:
             pass
 
     openai_key = stored_openai_key if preserve_stored_keys else config.openai.api_key
     claude_key = stored_claude_key if preserve_stored_keys else config.claude.api_key
+    local_key = stored_local_key if preserve_stored_keys else config.local.api_key
 
     lines = [
         f"backend = {_toml_str(config.backend)}",
@@ -353,6 +376,19 @@ def save_config(
         f"temperature = {config.ollama.temperature}",
         f"max_tokens = {config.ollama.max_tokens}",
         f"retries = {config.ollama.retries}",
+        "",
+        "[local]",
+    ])
+    if local_key:
+        lines.append(f"api_key = {_toml_str(local_key)}")
+    lines.extend([
+        f"base_url = {_toml_str(config.local.base_url)}",
+        f"model = {_toml_str(config.local.model)}",
+        f"timeout = {config.local.timeout}",
+        f"temperature = {config.local.temperature}",
+        f"max_tokens = {config.local.max_tokens}",
+        f"retries = {config.local.retries}",
+        f"image_detail = {_toml_str(config.local.image_detail)}",
         "",
         "[claude]",
     ])

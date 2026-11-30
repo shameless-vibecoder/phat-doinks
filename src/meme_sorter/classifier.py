@@ -448,6 +448,11 @@ def _is_official_openai_url(base_url: str) -> bool:
     return host == "api.openai.com" or host.endswith(".openai.com")
 
 
+def _is_local_host(base_url: str) -> bool:
+    host = (urlparse(base_url).hostname or "").lower()
+    return host in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+
+
 def _openai_json_schema() -> dict:
     return {
         "name": "meme_sort_result",
@@ -520,13 +525,13 @@ def _classify_openai(
 ) -> ClassificationResult:
     """Send an image to OpenAI (or OpenAI-compatible endpoint) and classify it."""
     api_key = config.openai.api_key or os.environ.get("OPENAI_API_KEY", "")
-    if not api_key:
+    if not api_key and not _is_local_host(config.openai.base_url):
         return ClassificationResult(
             is_meme=True,
             category=config.default_category,
             error=(
                 "No OpenAI API key. Set OPENAI_API_KEY, paste one in the GUI, "
-                "or pass --backend ollama to use local Ollama."
+                "or pass --backend ollama / --backend local for local sorting."
             ),
             fatal=True,
         )
@@ -597,10 +602,9 @@ def _classify_openai(
     base_url = config.openai.base_url.rstrip("/")
     responses_url = f"{base_url}/responses"
     chat_url = f"{base_url}/chat/completions"
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
 
     use_chat_fallback = False
 
@@ -700,6 +704,143 @@ def _classify_openai(
     )
 
 
+def _classify_local_openai(
+    image_path: Path,
+    prompt: str,
+    config: AppConfig,
+) -> ClassificationResult:
+    """Send an image to a local OpenAI-compatible server (LM Studio, llama.cpp, vLLM, etc.)."""
+    base_url = config.local.base_url.strip().rstrip("/")
+    model = config.local.model.strip()
+    if not model:
+        return ClassificationResult(
+            is_meme=True,
+            category=config.default_category,
+            error=(
+                "No local model selected. Choose a model from the dropdown, click Detect Local, "
+                "or set [local].model in config.toml."
+            ),
+            fatal=True,
+        )
+
+    video_exts = {"." + e for e in config.processing.video_extensions}
+    try:
+        b64 = encode_image(image_path, video_exts, config.video)
+    except Exception as e:
+        return ClassificationResult(
+            is_meme=True,
+            category=config.default_category,
+            error=f"Can't read file: {e}",
+        )
+
+    media_type = _detect_b64_media_type(b64)
+    data_url = f"data:{media_type};base64,{b64}"
+
+    payload = {
+        "model": model,
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": data_url,
+                            "detail": config.local.image_detail,
+                        },
+                    },
+                ],
+            }
+        ],
+        "response_format": {"type": "json_object"},
+        "max_tokens": config.local.max_tokens,
+        "temperature": config.local.temperature,
+    }
+
+    url = f"{base_url}/chat/completions"
+    headers = {"Content-Type": "application/json"}
+    if config.local.api_key:
+        headers["Authorization"] = f"Bearer {config.local.api_key}"
+
+    for attempt in range(config.local.retries + 1):
+        try:
+            resp = requests.post(url, headers=headers, json=payload, timeout=config.local.timeout)
+
+            # Some local servers (older llama.cpp / KoboldCPP) reject response_format
+            if resp.status_code in (400, 422) and "response_format" in payload:
+                body_low = resp.text.lower()
+                if "response_format" in body_low or "json_object" in body_low:
+                    payload = {k: v for k, v in payload.items() if k != "response_format"}
+                    resp = requests.post(
+                        url, headers=headers, json=payload, timeout=config.local.timeout
+                    )
+
+            if resp.status_code in (401, 403):
+                return ClassificationResult(
+                    is_meme=True,
+                    category=config.default_category,
+                    error=resp.text[:500],
+                    fatal=True,
+                )
+            if resp.status_code == 404:
+                return ClassificationResult(
+                    is_meme=True,
+                    category=config.default_category,
+                    error=f"Model or endpoint not found at {base_url} (model: '{model}').",
+                    fatal=True,
+                )
+
+            resp.raise_for_status()
+            text = _extract_chat_completions_text(resp.json())
+            result = _extract_json(text)
+            if result is None:
+                if attempt < config.local.retries:
+                    continue
+                return ClassificationResult(
+                    is_meme=True,
+                    category=config.default_category,
+                    error=f"JSON parse failed: {text[:160]}",
+                )
+            return _resolve_category(result, config)
+
+        except requests.exceptions.ConnectionError:
+            return ClassificationResult(
+                is_meme=True,
+                category=config.default_category,
+                error=(
+                    f"Cannot connect to local server at {base_url}. "
+                    "Is LM Studio / llama-server / vLLM running?"
+                ),
+                fatal=True,
+            )
+
+        except requests.exceptions.Timeout:
+            if attempt < config.local.retries:
+                continue
+            return ClassificationResult(
+                is_meme=True,
+                category=config.default_category,
+                error="Timeout waiting for local server",
+            )
+
+        except Exception as e:
+            if attempt < config.local.retries:
+                time.sleep(1)
+                continue
+            return ClassificationResult(
+                is_meme=True,
+                category=config.default_category,
+                error=str(e),
+            )
+
+    return ClassificationResult(
+        is_meme=True,
+        category=config.default_category,
+        error="Local server classification failed",
+    )
+
+
 def classify_image(
     image_path: Path,
     prompt: str,
@@ -710,4 +851,6 @@ def classify_image(
         return _classify_openai(image_path, prompt, config)
     if config.backend == "claude":
         return _classify_claude(image_path, prompt, config)
+    if config.backend == "local":
+        return _classify_local_openai(image_path, prompt, config)
     return _classify_ollama(image_path, prompt, config)

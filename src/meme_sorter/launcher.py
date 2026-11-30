@@ -13,6 +13,7 @@ _CLI_SUBCOMMANDS = {
     "config",
     "gui",
     "init",
+    "models",
     "recheck",
     "sort",
     "stage",

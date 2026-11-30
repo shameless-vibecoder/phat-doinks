@@ -350,6 +350,8 @@ def config(path, edit):
         console.print(f"[bold]OpenAI base URL:[/bold] {app_config.openai.base_url}")
     elif app_config.backend == "ollama":
         console.print(f"[bold]Ollama endpoint:[/bold] {app_config.ollama.endpoint}")
+    elif app_config.backend == "local":
+        console.print(f"[bold]Local server URL:[/bold] {app_config.local.base_url}")
     else:
         key_set = bool(app_config.claude.api_key or os.environ.get("ANTHROPIC_API_KEY"))
         console.print(f"[bold]Anthropic API key:[/bold] {'set' if key_set else 'not set'}")
@@ -474,3 +476,54 @@ def tag(path, external_id, tags, tag_type):
         raise SystemExit(1)
     finally:
         store.close()
+
+
+@main.command()
+@click.option("--endpoint", type=str, help="Probe a specific Ollama or OpenAI-compatible URL")
+def models(endpoint):
+    """Detect local AI servers (Ollama, LM Studio, llama.cpp, vLLM) and list models."""
+    from meme_sorter.discovery import (
+        detect_local_servers,
+        probe_ollama,
+        probe_openai_compatible,
+    )
+
+    if endpoint:
+        clean = endpoint.strip().rstrip("/")
+        servers = []
+        if clean.endswith("/v1") or "/v1/" in clean:
+            srv = probe_openai_compatible(clean, name="Custom Server")
+            if srv.ok:
+                servers.append(srv)
+        else:
+            ol = probe_ollama(clean)
+            if ol.ok:
+                servers.append(ol)
+            else:
+                oai = probe_openai_compatible(clean, name="Custom Server")
+                if oai.ok:
+                    servers.append(oai)
+    else:
+        servers = detect_local_servers()
+
+    if not servers:
+        console.print(
+            "[yellow]No local AI servers detected.[/yellow] "
+            "Start Ollama (:11434), LM Studio (:1234), llama-server (:8080), or vLLM (:8000)."
+        )
+        return
+
+    table = Table(title="Detected Local Models")
+    table.add_column("Server", style="cyan")
+    table.add_column("Backend", style="magenta")
+    table.add_column("Endpoint", style="dim")
+    table.add_column("Model", style="green")
+
+    for srv in servers:
+        if not srv.models:
+            table.add_row(srv.name, srv.backend, srv.endpoint, "(no models loaded)")
+            continue
+        for m in srv.models:
+            table.add_row(srv.name, srv.backend, srv.endpoint, m.display_label())
+
+    console.print(table)

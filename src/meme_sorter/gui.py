@@ -8,7 +8,7 @@ import threading
 import time
 
 from PySide6.QtCore import QObject, QSize, Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QFont, QIcon, QMovie, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QKeySequence, QMovie, QPixmap, QShortcut
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
@@ -18,12 +18,15 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
+    QFrame,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
@@ -53,9 +56,21 @@ from meme_sorter.config import (
 from meme_sorter.core import (
     _safe_move,
     category_folder,
+    collect_unsorted,
     run_recheck,
     run_sort,
     run_undo,
+)
+from meme_sorter.discovery import (
+    CLAUDE_MODEL_SUGGESTIONS,
+    LOCAL_SERVER_PRESETS,
+    OPENAI_MODEL_SUGGESTIONS,
+    DiscoveredModel,
+    DiscoveredServer,
+    detect_local_servers,
+    pick_best_model,
+    probe_ollama,
+    probe_openai_compatible,
 )
 from meme_sorter.events import (
     EventBus,
@@ -77,10 +92,282 @@ _FILENAME_MODE_OPTIONS = [
 ]
 
 _BACKEND_OPTIONS = [
-    ("OpenAI", "openai"),
+    ("OpenAI (API)", "openai"),
     ("Ollama (Local)", "ollama"),
-    ("Claude", "claude"),
+    ("Local Server (LM Studio / llama.cpp)", "local"),
+    ("Claude (API)", "claude"),
 ]
+
+_DARK_STYLESHEET = """
+QMainWindow, QDialog {
+    background-color: #14171d;
+    color: #e6eaf2;
+}
+QWidget {
+    color: #e6eaf2;
+    font-size: 13px;
+}
+QFrame#card {
+    background-color: #1c2029;
+    border: 1px solid #2b3140;
+    border-radius: 8px;
+}
+QFrame#divider {
+    background-color: #2b3140;
+    max-width: 1px;
+}
+QGroupBox {
+    background-color: #1c2029;
+    border: 1px solid #2b3140;
+    border-radius: 8px;
+    margin-top: 10px;
+    padding: 12px 10px 10px 10px;
+    font-weight: 600;
+    color: #cfd6e6;
+}
+QGroupBox::title {
+    subcontrol-origin: margin;
+    left: 12px;
+    padding: 0 6px;
+    color: #9aa6be;
+    font-size: 12px;
+}
+QLabel#muted {
+    color: #8f9bb3;
+    font-size: 12px;
+}
+QLabel#folderPath {
+    font-size: 14px;
+    font-weight: 600;
+    color: #f1f5f9;
+}
+QLabel#statsLabel {
+    font-size: 12px;
+    color: #aeb8cc;
+}
+QLabel#statusPill {
+    padding: 3px 9px;
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 600;
+    background-color: #252b37;
+    color: #9aa6be;
+}
+QPushButton {
+    background-color: #262c38;
+    border: 1px solid #384152;
+    border-radius: 6px;
+    padding: 6px 13px;
+    color: #e6eaf2;
+    font-weight: 500;
+}
+QPushButton:hover {
+    background-color: #313949;
+    border-color: #4b566b;
+}
+QPushButton:pressed {
+    background-color: #3a4356;
+}
+QPushButton:disabled {
+    color: #5d6678;
+    background-color: #1c2028;
+    border-color: #262b36;
+}
+QPushButton#startBtn {
+    background-color: #16794b;
+    border-color: #1f9d62;
+    color: #ffffff;
+    font-weight: 600;
+    padding: 6px 18px;
+}
+QPushButton#startBtn:hover {
+    background-color: #1c915b;
+}
+QPushButton#startBtn:disabled {
+    background-color: #193226;
+    border-color: #224433;
+    color: #5d7a6b;
+}
+QPushButton#stopBtn {
+    background-color: #9f232b;
+    border-color: #c2303a;
+    color: #ffffff;
+    font-weight: 600;
+}
+QPushButton#stopBtn:hover {
+    background-color: #bd2a34;
+}
+QPushButton#stopBtn:disabled {
+    background-color: #311c1e;
+    border-color: #422427;
+    color: #7c565a;
+}
+QPushButton#reviewBtn {
+    background-color: #7c5414;
+    border-color: #a6711c;
+    color: #fff6e0;
+    font-weight: 600;
+}
+QPushButton#reviewBtn:hover {
+    background-color: #966619;
+}
+QPushButton#reviewBtn:disabled {
+    background-color: #1c2028;
+    border-color: #262b36;
+    color: #5d6678;
+}
+QPushButton#accentBtn {
+    background-color: #234375;
+    border-color: #325da1;
+    color: #e6f0ff;
+    font-weight: 600;
+}
+QPushButton#accentBtn:hover {
+    background-color: #2d5594;
+}
+QComboBox, QSpinBox, QLineEdit, QPlainTextEdit {
+    background-color: #14171d;
+    border: 1px solid #343c4c;
+    border-radius: 6px;
+    padding: 5px 8px;
+    color: #eef2f9;
+    selection-background-color: #325da1;
+}
+QComboBox:focus, QSpinBox:focus, QLineEdit:focus, QPlainTextEdit:focus {
+    border-color: #4f83d1;
+}
+QComboBox::drop-down {
+    border: none;
+    width: 22px;
+}
+QComboBox QAbstractItemView {
+    background-color: #1c2029;
+    border: 1px solid #384152;
+    selection-background-color: #2c4a7a;
+    color: #eef2f9;
+    outline: none;
+}
+QCheckBox {
+    spacing: 6px;
+    color: #d6dceb;
+}
+QCheckBox::indicator {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    border: 1px solid #485368;
+    background-color: #14171d;
+}
+QCheckBox::indicator:checked {
+    background-color: #2563eb;
+    border-color: #3b82f6;
+}
+QProgressBar {
+    border: 1px solid #2b3140;
+    border-radius: 6px;
+    text-align: center;
+    background-color: #1c2029;
+    color: #e6eaf2;
+    height: 20px;
+    font-size: 11px;
+    font-weight: 600;
+}
+QProgressBar::chunk {
+    background-color: #1f8a57;
+    border-radius: 5px;
+}
+QTableWidget, QListWidget {
+    background-color: #14171d;
+    alternate-background-color: #181c24;
+    gridline-color: #252b37;
+    border: 1px solid #2b3140;
+    border-radius: 6px;
+    outline: none;
+}
+QTableWidget::item, QListWidget::item {
+    padding: 4px 8px;
+}
+QTableWidget::item:selected, QListWidget::item:selected {
+    background-color: #263f68;
+    color: #ffffff;
+}
+QHeaderView::section {
+    background-color: #1f2430;
+    border: none;
+    border-bottom: 1px solid #2b3140;
+    padding: 6px 8px;
+    font-weight: 600;
+    color: #9aa6be;
+}
+QTabWidget::pane {
+    border: 1px solid #2b3140;
+    border-radius: 6px;
+    background-color: #1c2029;
+    padding: 8px;
+}
+QTabBar::tab {
+    background-color: #161a21;
+    border: 1px solid #2b3140;
+    border-bottom: none;
+    border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
+    padding: 7px 14px;
+    margin-right: 3px;
+    color: #9aa6be;
+}
+QTabBar::tab:selected {
+    background-color: #1c2029;
+    color: #ffffff;
+    font-weight: 600;
+}
+QSplitter::handle {
+    background-color: #242936;
+    height: 4px;
+}
+"""
+
+
+def _format_duration(seconds: float) -> str:
+    total = max(0, int(round(seconds)))
+    mins, secs = divmod(total, 60)
+    if mins >= 60:
+        hrs, mins = divmod(mins, 60)
+        return f"{hrs}h {mins:02d}m"
+    return f"{mins}m {secs:02d}s"
+
+
+def _combo_selected_value(combo: QComboBox) -> str:
+    """Return the underlying itemData when an item is selected, else the edited text."""
+    text = combo.currentText().strip()
+    idx = combo.currentIndex()
+    if idx >= 0 and combo.itemText(idx) == text:
+        data = combo.itemData(idx)
+        if isinstance(data, str) and data.strip():
+            return data.strip()
+    return text
+
+
+def _populate_model_combo(
+    combo: QComboBox,
+    models: list[DiscoveredModel],
+    selected_id: str,
+):
+    """Populate an editable QComboBox with discovered models (exact ID in itemData)."""
+    combo.blockSignals(True)
+    combo.clear()
+    for m in models:
+        combo.addItem(m.display_label(), m.id)
+
+    if selected_id:
+        idx = combo.findData(selected_id)
+        if idx >= 0:
+            combo.setCurrentIndex(idx)
+        else:
+            combo.addItem(selected_id, selected_id)
+            combo.setCurrentIndex(combo.count() - 1)
+    elif combo.count() > 0:
+        combo.setCurrentIndex(0)
+    combo.blockSignals(False)
 
 
 class WorkerSignals(QObject):
@@ -91,6 +378,13 @@ class WorkerSignals(QObject):
     run_started = Signal(object)
     run_complete = Signal(object)
     error = Signal(str)
+
+
+class ProbeSignals(QObject):
+    """Signals for async local server / model discovery (never blocks the GUI)."""
+
+    server_probed = Signal(int, object)  # (seq, DiscoveredServer)
+    servers_detected = Signal(int, list)  # (seq, list[DiscoveredServer])
 
 
 class SortWorker:
@@ -122,9 +416,17 @@ class ImagePreview(QLabel):
     def __init__(self):
         super().__init__()
         self.setAlignment(Qt.AlignCenter)
-        self.setMinimumSize(200, 200)
-        self.setStyleSheet("border: 1px solid #555; background-color: #1a1a1a;")
-        self.setText("No image")
+        self.setWordWrap(True)
+        self.setMinimumSize(220, 220)
+        self.setStyleSheet(
+            "border: 1px solid #2b3140; border-radius: 6px; "
+            "background-color: #111419; color: #7e8aa3; padding: 14px;"
+        )
+        self.setText(
+            "Select or drop a meme folder above,\n"
+            "pick an AI backend & model,\n"
+            "then try a Dry Run first."
+        )
         self._movie: QMovie | None = None
         self._movie_base_size: QSize | None = None
         self._pixmap: QPixmap | None = None
@@ -140,14 +442,18 @@ class ImagePreview(QLabel):
         if self._movie and self._movie.isValid():
             base = self._movie_base_size
             if base and base.width() > 0 and base.height() > 0:
-                self._movie.setScaledSize(base.scaled(self.size(), Qt.KeepAspectRatio))
+                target = self.size() - QSize(12, 12)
+                if target.width() > 0 and target.height() > 0:
+                    self._movie.setScaledSize(base.scaled(target, Qt.KeepAspectRatio))
 
     def _scale_pixmap(self):
         if self._pixmap and not self._pixmap.isNull():
-            scaled = self._pixmap.scaled(
-                self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
-            )
-            self.setPixmap(scaled)
+            target = self.size() - QSize(12, 12)
+            if target.width() > 0 and target.height() > 0:
+                scaled = self._pixmap.scaled(
+                    target, Qt.KeepAspectRatio, Qt.SmoothTransformation
+                )
+                self.setPixmap(scaled)
 
     def show_image(self, path: Path):
         self._stop_movie()
@@ -191,6 +497,7 @@ class CategoryTable(QTableWidget):
         self.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
         self.setEditTriggers(QTableWidget.NoEditTriggers)
         self.setSelectionMode(QTableWidget.NoSelection)
+        self.setAlternatingRowColors(True)
         self.verticalHeader().setVisible(False)
         self._counts: dict[str, int] = {}
         self._moved: dict[str, int] = {}
@@ -198,11 +505,12 @@ class CategoryTable(QTableWidget):
 
     def load_initial_counts(
         self, meme_dir: Path, config: AppConfig, media_exts: set[str]
-    ):
-        """Load existing file counts from disk, respecting parent/child nesting."""
+    ) -> int:
+        """Load existing file counts from disk, returning total sorted count."""
         self._counts = {}
         self._moved = {}
         self._labels = {}
+        total_sorted = 0
 
         all_cats = list(config.categories.keys()) + [config.non_meme_folder]
         for cat in all_cats:
@@ -222,7 +530,10 @@ class CategoryTable(QTableWidget):
                 count = 0
             self._counts[cat] = count
             self._moved[cat] = 0
+            total_sorted += count
+
         self._refresh()
+        return total_sorted
 
     def record_move(self, from_category: str, to_category: str):
         """Update counts when a file is actually moved."""
@@ -242,10 +553,12 @@ class CategoryTable(QTableWidget):
             count_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             self.setItem(i, 1, count_item)
             moved_val = self._moved.get(cat, 0)
-            moved_item = QTableWidgetItem(str(moved_val))
+            moved_item = QTableWidgetItem(f"+{moved_val}" if moved_val > 0 else "0")
             moved_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             if moved_val > 0:
-                moved_item.setForeground(QColor("#f0c040"))
+                moved_item.setForeground(QColor("#f5c242"))
+            else:
+                moved_item.setForeground(QColor("#5d6678"))
             self.setItem(i, 2, moved_item)
 
 
@@ -256,18 +569,84 @@ class LogPanel(QTextEdit):
         super().__init__()
         self.setReadOnly(True)
         self.setFont(QFont("Monospace", 9))
-        self.setStyleSheet("background-color: #0d0d0d; color: #cccccc;")
+        self.setStyleSheet(
+            "background-color: #0e1116; color: #cfd6e6; "
+            "border: 1px solid #2b3140; border-radius: 6px; padding: 4px;"
+        )
         self.document().setMaximumBlockCount(1000)
 
-    def log(self, message: str, color: str = "#cccccc"):
+    def log(self, message: str, color: str = "#cfd6e6"):
         timestamp = time.strftime("%H:%M:%S")
         safe_msg = html.escape(message)
         self.append(
-            f'<span style="color: #666;">{timestamp}</span> '
+            f'<span style="color: #5c677d;">{timestamp}</span>  '
             f'<span style="color: {color};">{safe_msg}</span>'
         )
         scrollbar = self.verticalScrollBar()
         scrollbar.setValue(scrollbar.maximum())
+
+
+class DetectedServersDialog(QDialog):
+    """Picker shown when local detection finds multiple local servers or models."""
+
+    def __init__(self, servers: list[DiscoveredServer], parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Detected Local Models")
+        self.setMinimumSize(620, 400)
+        self._servers = servers
+        self._choice: tuple[DiscoveredServer, str] | None = None
+        self._setup_ui()
+
+    def _setup_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setSpacing(10)
+
+        intro = QLabel(
+            "Select the local server and model you want to use "
+            "(vision-capable models are listed first):"
+        )
+        intro.setWordWrap(True)
+        intro.setObjectName("muted")
+        layout.addWidget(intro)
+
+        self._list = QListWidget()
+        self._list.setAlternatingRowColors(True)
+        for srv in self._servers:
+            if not srv.models:
+                item = QListWidgetItem(
+                    f"[{srv.name}]  {srv.endpoint}  —  (server reachable, no models loaded)"
+                )
+                item.setData(Qt.UserRole, (srv, ""))
+                self._list.addItem(item)
+                continue
+            for m in srv.models:
+                item = QListWidgetItem(
+                    f"[{srv.name}]  {m.display_label()}   ({srv.endpoint})"
+                )
+                item.setData(Qt.UserRole, (srv, m.id))
+                if m.likely_vision:
+                    item.setForeground(QColor("#86efac"))
+                self._list.addItem(item)
+
+        if self._list.count() > 0:
+            self._list.setCurrentRow(0)
+        self._list.itemDoubleClicked.connect(self._accept_selected)
+        layout.addWidget(self._list, 1)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Ok).setText("Use Selected")
+        buttons.accepted.connect(self._accept_selected)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _accept_selected(self):
+        item = self._list.currentItem()
+        if item is not None:
+            self._choice = item.data(Qt.UserRole)
+            self.accept()
+
+    def get_choice(self) -> tuple[DiscoveredServer, str] | None:
+        return self._choice
 
 
 class CategoryEditorDialog(QDialog):
@@ -276,8 +655,8 @@ class CategoryEditorDialog(QDialog):
     def __init__(self, categories: dict[str, Category], default_category: str, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Edit Categories")
-        self.setMinimumSize(850, 620)
-        self.resize(950, 680)
+        self.setMinimumSize(860, 620)
+        self.resize(960, 680)
         self._categories = {
             name: Category(
                 name=cat.name,
@@ -307,12 +686,13 @@ class CategoryEditorDialog(QDialog):
         self._table.setColumnWidth(1, 140)
         self._table.setSelectionBehavior(QTableWidget.SelectRows)
         self._table.setSelectionMode(QTableWidget.SingleSelection)
+        self._table.setAlternatingRowColors(True)
         self._table.verticalHeader().setVisible(False)
         self._table.setEditTriggers(QTableWidget.NoEditTriggers)
         self._table.currentCellChanged.connect(self._on_row_selected)
         layout.addWidget(self._table, 1)
 
-        edit_group = QGroupBox("Edit Category")
+        edit_group = QGroupBox("Edit Selected Category")
         edit_layout = QGridLayout(edit_group)
 
         edit_layout.addWidget(QLabel("Name:"), 0, 0)
@@ -349,6 +729,7 @@ class CategoryEditorDialog(QDialog):
         edit_layout.addWidget(self._desc_edit, 2, 1, 1, 3)
 
         apply_btn = QPushButton("Apply Changes")
+        apply_btn.setObjectName("accentBtn")
         apply_btn.clicked.connect(self._apply_edit)
         edit_layout.addWidget(apply_btn, 3, 1)
 
@@ -357,12 +738,12 @@ class CategoryEditorDialog(QDialog):
         btn_layout = QHBoxLayout()
 
         add_btn = QPushButton("+ Add Category")
-        add_btn.setStyleSheet("background-color: #1a5c2a; border-color: #2a8c3a;")
+        add_btn.setObjectName("startBtn")
         add_btn.clicked.connect(self._add_category)
         btn_layout.addWidget(add_btn)
 
         remove_btn = QPushButton("- Remove Selected")
-        remove_btn.setStyleSheet("background-color: #6c1a1a; border-color: #8c2a2a;")
+        remove_btn.setObjectName("stopBtn")
         remove_btn.clicked.connect(self._remove_category)
         btn_layout.addWidget(remove_btn)
 
@@ -390,12 +771,12 @@ class CategoryEditorDialog(QDialog):
         for i, (name, cat) in enumerate(sorted_cats):
             name_item = QTableWidgetItem(name)
             if name == self._default_category:
-                name_item.setForeground(QColor("#f0c040"))
+                name_item.setForeground(QColor("#f5c242"))
                 name_item.setToolTip("Default catch-all category")
             self._table.setItem(i, 0, name_item)
 
             parent_item = QTableWidgetItem(cat.parent or "")
-            parent_item.setForeground(QColor("#88aadd"))
+            parent_item.setForeground(QColor("#7dd3fc"))
             self._table.setItem(i, 1, parent_item)
 
             pri_item = QTableWidgetItem(str(cat.priority))
@@ -404,7 +785,7 @@ class CategoryEditorDialog(QDialog):
 
             desc_text = cat.description[:100] + ("..." if len(cat.description) > 100 else "")
             desc_item = QTableWidgetItem(desc_text)
-            desc_item.setForeground(QColor("#aaa"))
+            desc_item.setForeground(QColor("#9aa6be"))
             self._table.setItem(i, 3, desc_item)
 
     def _on_row_selected(self, row, col, prev_row, prev_col):
@@ -512,15 +893,17 @@ class CategoryEditorDialog(QDialog):
 
 
 class SettingsDialog(QDialog):
-    """Dialog for editing OpenAI, Ollama, Claude, processing, video, and prompt settings."""
+    """Tabbed settings dialog covering OpenAI, Ollama, Local Server, Claude, Processing, Video, Prompt."""
 
     def __init__(self, config: AppConfig, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Settings")
-        self.setMinimumSize(620, 480)
-        self.resize(660, 520)
+        self.setMinimumSize(680, 500)
+        self.resize(720, 540)
         self._config = config
-        self._ollama_refreshed = False
+        self._probe_signals = ProbeSignals()
+        self._probe_signals.server_probed.connect(self._on_server_probed)
+        self._probe_seq = 0
         self._setup_ui()
 
     def _setup_ui(self):
@@ -530,18 +913,17 @@ class SettingsDialog(QDialog):
         # === OpenAI tab ===
         openai_tab = QWidget()
         oai = QGridLayout(openai_tab)
-
         oai.addWidget(QLabel("Model:"), 0, 0)
-        self._oai_model_edit = QLineEdit(self._config.openai.model)
-        self._oai_model_edit.setPlaceholderText("gpt-5.4-mini")
+        self._oai_model_edit = QComboBox()
+        self._oai_model_edit.setEditable(True)
+        for m in OPENAI_MODEL_SUGGESTIONS:
+            self._oai_model_edit.addItem(m)
+        self._oai_model_edit.setCurrentText(self._config.openai.model)
         oai.addWidget(self._oai_model_edit, 0, 1)
 
         oai.addWidget(QLabel("Base URL:"), 1, 0)
         self._oai_url_edit = QLineEdit(self._config.openai.base_url)
         self._oai_url_edit.setPlaceholderText("https://api.openai.com/v1")
-        self._oai_url_edit.setToolTip(
-            "Official OpenAI API or any OpenAI-compatible endpoint (OpenRouter, LM Studio, llama.cpp)."
-        )
         oai.addWidget(self._oai_url_edit, 1, 1)
 
         oai.addWidget(QLabel("Image detail:"), 2, 0)
@@ -577,25 +959,20 @@ class SettingsDialog(QDialog):
         # === Ollama tab ===
         ollama_tab = QWidget()
         ol = QGridLayout(ollama_tab)
-
         ol.addWidget(QLabel("Endpoint:"), 0, 0)
         self._endpoint_edit = QLineEdit(self._config.ollama.endpoint)
         self._endpoint_edit.setPlaceholderText("http://localhost:11434")
         ol.addWidget(self._endpoint_edit, 0, 1)
 
-        test_btn = QPushButton("Test Connection")
-        test_btn.clicked.connect(self._test_connection)
-        ol.addWidget(test_btn, 0, 2)
+        ol_test_btn = QPushButton("Test & Refresh")
+        ol_test_btn.clicked.connect(self._probe_ollama_async)
+        ol.addWidget(ol_test_btn, 0, 2)
 
         ol.addWidget(QLabel("Model:"), 1, 0)
         self._model_combo = QComboBox()
         self._model_combo.setEditable(True)
         self._model_combo.setCurrentText(self._config.ollama.model)
-        ol.addWidget(self._model_combo, 1, 1)
-
-        refresh_btn = QPushButton("Refresh Models")
-        refresh_btn.clicked.connect(self._refresh_models)
-        ol.addWidget(refresh_btn, 1, 2)
+        ol.addWidget(self._model_combo, 1, 1, 1, 2)
 
         ol.addWidget(QLabel("Temperature:"), 2, 0)
         self._temp_spin = QSpinBox()
@@ -608,9 +985,6 @@ class SettingsDialog(QDialog):
         self._tokens_spin = QSpinBox()
         self._tokens_spin.setRange(100, 4096)
         self._tokens_spin.setValue(max(100, self._config.ollama.max_tokens))
-        self._tokens_spin.setToolTip(
-            "Max output tokens for the JSON response. Recommended: 700."
-        )
         ol.addWidget(self._tokens_spin, 3, 1)
 
         ol.addWidget(QLabel("Timeout (sec):"), 4, 0)
@@ -626,19 +1000,84 @@ class SettingsDialog(QDialog):
         self._retries_spin.setValue(self._config.ollama.retries)
         ol.addWidget(self._retries_spin, 5, 1)
 
-        self._connection_status = QLabel("")
-        ol.addWidget(self._connection_status, 6, 0, 1, 3)
+        self._ollama_status = QLabel("")
+        self._ollama_status.setObjectName("muted")
+        ol.addWidget(self._ollama_status, 6, 0, 1, 3)
 
         ol.setRowStretch(7, 1)
-        self._ollama_tab_index = self._tabs.addTab(ollama_tab, "Ollama")
+        self._tabs.addTab(ollama_tab, "Ollama")
+
+        # === Local Server (OpenAI-compatible) tab ===
+        local_tab = QWidget()
+        lc = QGridLayout(local_tab)
+        lc.addWidget(QLabel("Server URL:"), 0, 0)
+        self._local_url_combo = QComboBox()
+        self._local_url_combo.setEditable(True)
+        for label, url in LOCAL_SERVER_PRESETS:
+            self._local_url_combo.addItem(f"{url}  ({label})", url)
+        self._local_url_combo.setCurrentText(self._config.local.base_url)
+        lc.addWidget(self._local_url_combo, 0, 1)
+
+        lc_test_btn = QPushButton("Test & Refresh")
+        lc_test_btn.clicked.connect(self._probe_local_async)
+        lc.addWidget(lc_test_btn, 0, 2)
+
+        lc.addWidget(QLabel("Model:"), 1, 0)
+        self._local_model_combo = QComboBox()
+        self._local_model_combo.setEditable(True)
+        self._local_model_combo.setCurrentText(self._config.local.model)
+        lc.addWidget(self._local_model_combo, 1, 1, 1, 2)
+
+        lc.addWidget(QLabel("Image detail:"), 2, 0)
+        self._local_detail_combo = QComboBox()
+        self._local_detail_combo.addItems(["low", "high", "auto"])
+        ld_idx = self._local_detail_combo.findText(self._config.local.image_detail)
+        if ld_idx >= 0:
+            self._local_detail_combo.setCurrentIndex(ld_idx)
+        lc.addWidget(self._local_detail_combo, 2, 1)
+
+        lc.addWidget(QLabel("Max tokens:"), 3, 0)
+        self._local_tokens_spin = QSpinBox()
+        self._local_tokens_spin.setRange(100, 4096)
+        self._local_tokens_spin.setValue(max(100, self._config.local.max_tokens))
+        lc.addWidget(self._local_tokens_spin, 3, 1)
+
+        lc.addWidget(QLabel("Temperature:"), 4, 0)
+        self._local_temp_spin = QSpinBox()
+        self._local_temp_spin.setRange(0, 100)
+        self._local_temp_spin.setValue(int(round(self._config.local.temperature * 100)))
+        self._local_temp_spin.setSuffix("%")
+        lc.addWidget(self._local_temp_spin, 4, 1)
+
+        lc.addWidget(QLabel("Timeout (sec):"), 5, 0)
+        self._local_timeout_spin = QSpinBox()
+        self._local_timeout_spin.setRange(10, 600)
+        self._local_timeout_spin.setValue(self._config.local.timeout)
+        self._local_timeout_spin.setSuffix("s")
+        lc.addWidget(self._local_timeout_spin, 5, 1)
+
+        lc.addWidget(QLabel("Retries:"), 6, 0)
+        self._local_retries_spin = QSpinBox()
+        self._local_retries_spin.setRange(0, 10)
+        self._local_retries_spin.setValue(self._config.local.retries)
+        lc.addWidget(self._local_retries_spin, 6, 1)
+
+        self._local_status = QLabel("Works with LM Studio, llama-server, vLLM, KoboldCPP, or any /v1 server.")
+        self._local_status.setObjectName("muted")
+        lc.addWidget(self._local_status, 7, 0, 1, 3)
+
+        lc.setRowStretch(8, 1)
+        self._tabs.addTab(local_tab, "Local Server")
 
         # === Claude tab ===
         claude_tab = QWidget()
         cl = QGridLayout(claude_tab)
-
         cl.addWidget(QLabel("Model:"), 0, 0)
-        self._claude_model_edit = QLineEdit(self._config.claude.model)
-        self._claude_model_edit.setPlaceholderText("claude-haiku-4-5-20251001")
+        self._claude_model_edit = QComboBox()
+        self._claude_model_edit.setEditable(True)
+        for m in CLAUDE_MODEL_SUGGESTIONS:
+            self._claude_model_edit.addItem(m)
+        self._claude_model_edit.setCurrentText(self._config.claude.model)
         cl.addWidget(self._claude_model_edit, 0, 1)
 
         cl.addWidget(QLabel("Max tokens:"), 1, 0)
@@ -666,7 +1105,6 @@ class SettingsDialog(QDialog):
         # === Processing tab ===
         proc_tab = QWidget()
         pl = QGridLayout(proc_tab)
-
         pl.addWidget(QLabel("Concurrent workers:"), 0, 0)
         self._workers_spin = QSpinBox()
         self._workers_spin.setRange(1, 16)
@@ -702,7 +1140,6 @@ class SettingsDialog(QDialog):
         # === Video tab ===
         vid_tab = QWidget()
         vl = QGridLayout(vid_tab)
-
         vl.addWidget(QLabel("Frames to extract:"), 0, 0)
         self._frames_spin = QSpinBox()
         self._frames_spin.setRange(1, 16)
@@ -738,10 +1175,8 @@ class SettingsDialog(QDialog):
 
         self._tabs.addTab(prompt_tab, "Prompt")
 
-        # Focus active backend tab
-        backend_tab_map = {"openai": 0, "ollama": 1, "claude": 2}
+        backend_tab_map = {"openai": 0, "ollama": 1, "local": 2, "claude": 3}
         self._tabs.setCurrentIndex(backend_tab_map.get(self._config.backend, 0))
-        self._tabs.currentChanged.connect(self._on_tab_changed)
 
         layout.addWidget(self._tabs)
 
@@ -750,63 +1185,59 @@ class SettingsDialog(QDialog):
         button_box.rejected.connect(self.reject)
         layout.addWidget(button_box)
 
-    def _on_tab_changed(self, index: int):
-        if index == self._ollama_tab_index and not self._ollama_refreshed:
-            self._ollama_refreshed = True
-            self._refresh_models()
+    def _probe_ollama_async(self):
+        endpoint = self._endpoint_edit.text().strip()
+        self._ollama_status.setText("Checking Ollama...")
+        self._probe_seq += 1
+        seq = self._probe_seq
 
-    def _test_connection(self):
-        import requests
+        def _worker():
+            srv = probe_ollama(endpoint, timeout=2.5)
+            self._probe_signals.server_probed.emit(seq, srv)
 
-        endpoint = self._endpoint_edit.text().strip().rstrip("/")
-        try:
-            resp = requests.get(f"{endpoint}/api/tags", timeout=2)
-            resp.raise_for_status()
-            models = resp.json().get("models", [])
-            self._connection_status.setText(
-                f'<span style="color: #88cc88;">Connected! {len(models)} model(s) available.</span>'
-            )
-            self._connection_status.setTextFormat(Qt.RichText)
-        except Exception as e:
-            safe_err = html.escape(str(e))
-            self._connection_status.setText(
-                f'<span style="color: #f04040;">Connection failed: {safe_err}</span>'
-            )
-            self._connection_status.setTextFormat(Qt.RichText)
+        threading.Thread(target=_worker, daemon=True).start()
 
-    def _refresh_models(self):
-        import requests
+    def _probe_local_async(self):
+        base_url = _combo_selected_value(self._local_url_combo)
+        self._local_status.setText("Checking local server...")
+        self._probe_seq += 1
+        seq = self._probe_seq
 
-        endpoint = self._endpoint_edit.text().strip().rstrip("/")
-        current = self._model_combo.currentText()
-        try:
-            resp = requests.get(f"{endpoint}/api/tags", timeout=2)
-            resp.raise_for_status()
-            models = resp.json().get("models", [])
-            self._model_combo.clear()
-            for m in models:
-                name = m.get("name", "")
-                if name:
-                    self._model_combo.addItem(name, name)
-            idx = self._model_combo.findData(current)
-            if idx >= 0:
-                self._model_combo.setCurrentIndex(idx)
+        def _worker():
+            srv = probe_openai_compatible(base_url, name="Local Server", timeout=2.5)
+            self._probe_signals.server_probed.emit(seq, srv)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_server_probed(self, seq: int, srv: DiscoveredServer):
+        if seq != self._probe_seq:
+            return
+        if srv.backend == "ollama":
+            if srv.ok:
+                current = _combo_selected_value(self._model_combo)
+                best = pick_best_model(srv.models, current)
+                _populate_model_combo(self._model_combo, srv.models, best)
+                self._ollama_status.setText(
+                    f"Connected: {len(srv.models)} model(s) available."
+                )
             else:
-                self._model_combo.setCurrentText(current)
-            self._connection_status.setText(
-                f'<span style="color: #88cc88;">Found {len(models)} model(s).</span>'
-            )
-            self._connection_status.setTextFormat(Qt.RichText)
-        except Exception:
-            if self._model_combo.count() == 0:
-                self._model_combo.setCurrentText(current)
+                self._ollama_status.setText(f"Connection failed: {srv.error}")
+        else:
+            if srv.ok:
+                current = _combo_selected_value(self._local_model_combo)
+                best = pick_best_model(srv.models, current)
+                _populate_model_combo(self._local_model_combo, srv.models, best)
+                self._local_status.setText(
+                    f"Connected: {len(srv.models)} model(s) listed at {srv.endpoint}."
+                )
+            else:
+                self._local_status.setText(f"Connection failed: {srv.error}")
 
     def get_settings(self) -> dict:
         """Return all settings as a dict to apply to config."""
-        ollama_model = self._model_combo.currentText().strip()
         return {
             "openai": {
-                "model": self._oai_model_edit.text().strip() or self._config.openai.model,
+                "model": self._oai_model_edit.currentText().strip() or self._config.openai.model,
                 "base_url": self._oai_url_edit.text().strip() or self._config.openai.base_url,
                 "image_detail": self._oai_detail_combo.currentText(),
                 "max_tokens": self._oai_tokens_spin.value(),
@@ -815,14 +1246,23 @@ class SettingsDialog(QDialog):
             },
             "ollama": {
                 "endpoint": self._endpoint_edit.text().strip() or self._config.ollama.endpoint,
-                "model": ollama_model or self._config.ollama.model,
+                "model": _combo_selected_value(self._model_combo) or self._config.ollama.model,
                 "temperature": self._temp_spin.value() / 100.0,
                 "max_tokens": self._tokens_spin.value(),
                 "timeout": self._timeout_spin.value(),
                 "retries": self._retries_spin.value(),
             },
+            "local": {
+                "base_url": _combo_selected_value(self._local_url_combo) or self._config.local.base_url,
+                "model": _combo_selected_value(self._local_model_combo),
+                "image_detail": self._local_detail_combo.currentText(),
+                "max_tokens": self._local_tokens_spin.value(),
+                "temperature": self._local_temp_spin.value() / 100.0,
+                "timeout": self._local_timeout_spin.value(),
+                "retries": self._local_retries_spin.value(),
+            },
             "claude": {
-                "model": self._claude_model_edit.text().strip() or self._config.claude.model,
+                "model": self._claude_model_edit.currentText().strip() or self._config.claude.model,
                 "max_tokens": self._claude_tokens_spin.value(),
                 "temperature": self._claude_temp_spin.value() / 100.0,
                 "retries": self._claude_retries_spin.value(),
@@ -857,11 +1297,18 @@ class SettingsDialog(QDialog):
 class ReviewDialog(QDialog):
     """Dialog for reviewing low-confidence and reference-overridden classifications."""
 
-    def __init__(self, items, config: AppConfig, meme_dir: Path, state: StateStore | None = None, parent=None):
+    def __init__(
+        self,
+        items,
+        config: AppConfig,
+        meme_dir: Path,
+        state: StateStore | None = None,
+        parent=None,
+    ):
         super().__init__(parent)
         self.setWindowTitle(f"Review ({len(items)} items)")
-        self.setMinimumSize(900, 600)
-        self.resize(1000, 700)
+        self.setMinimumSize(920, 620)
+        self.resize(1020, 720)
         self._items = items
         self._config = config
         self._meme_dir = meme_dir
@@ -873,17 +1320,19 @@ class ReviewDialog(QDialog):
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
+        layout.setSpacing(10)
 
         content = QHBoxLayout()
+        content.setSpacing(12)
 
         self._preview_stack = QStackedWidget()
-        self._preview_stack.setMinimumSize(400, 400)
+        self._preview_stack.setMinimumSize(440, 420)
 
         self._preview = ImagePreview()
         self._preview_stack.addWidget(self._preview)
 
         self._video_widget = QVideoWidget()
-        self._video_widget.setStyleSheet("background-color: #1a1a1a;")
+        self._video_widget.setStyleSheet("background-color: #111419;")
         self._preview_stack.addWidget(self._video_widget)
 
         self._player = QMediaPlayer()
@@ -895,26 +1344,30 @@ class ReviewDialog(QDialog):
 
         content.addWidget(self._preview_stack, 3)
 
-        details = QVBoxLayout()
+        details_card = QFrame()
+        details_card.setObjectName("card")
+        details = QVBoxLayout(details_card)
+        details.setContentsMargins(14, 14, 14, 14)
+        details.setSpacing(10)
 
         self._file_label = QLabel()
         self._file_label.setWordWrap(True)
-        self._file_label.setStyleSheet("font-size: 13px; font-weight: bold;")
+        self._file_label.setStyleSheet("font-size: 14px; font-weight: 600;")
         details.addWidget(self._file_label)
 
         self._info_label = QLabel()
         self._info_label.setWordWrap(True)
-        self._info_label.setStyleSheet("font-size: 12px; color: #ccc;")
+        self._info_label.setStyleSheet("font-size: 12px; color: #cfd6e6;")
         details.addWidget(self._info_label)
 
         self._summary_label = QLabel()
         self._summary_label.setWordWrap(True)
-        self._summary_label.setStyleSheet("font-size: 11px; color: #aaa; padding: 8px 0;")
+        self._summary_label.setObjectName("muted")
         details.addWidget(self._summary_label)
 
-        details.addSpacing(16)
+        details.addSpacing(8)
+        details.addWidget(QLabel("Reassign category:"))
 
-        details.addWidget(QLabel("Reassign to:"))
         self._cat_combo = QComboBox()
         for name in sorted(self._config.categories.keys()):
             self._cat_combo.addItem(name)
@@ -923,34 +1376,33 @@ class ReviewDialog(QDialog):
 
         details.addStretch()
 
-        btn_layout = QHBoxLayout()
         self._action_btn = QPushButton("Keep")
-        self._action_btn.setStyleSheet(
-            "background-color: #1a5c2a; border-color: #2a8c3a; font-weight: bold;"
-        )
-        self._action_btn.setToolTip("Leave the file in its current category")
+        self._action_btn.setObjectName("startBtn")
+        self._action_btn.setToolTip("Leave the file in its current category (Enter)")
         self._action_btn.clicked.connect(self._on_action)
-        btn_layout.addWidget(self._action_btn)
+        details.addWidget(self._action_btn)
         self._action_is_reassign = False
 
+        hint = QLabel("Shortcuts: ← / → navigate  ·  Enter apply  ·  Esc close")
+        hint.setObjectName("muted")
+        hint.setAlignment(Qt.AlignCenter)
+        details.addWidget(hint)
+
         self._cat_combo.currentIndexChanged.connect(self._on_combo_changed)
-
-        details.addLayout(btn_layout)
-        content.addLayout(details, 2)
-
+        content.addWidget(details_card, 2)
         layout.addLayout(content, 1)
 
         nav = QHBoxLayout()
-        self._prev_btn = QPushButton("<- Previous")
+        self._prev_btn = QPushButton("← Previous")
         self._prev_btn.clicked.connect(self._prev)
         nav.addWidget(self._prev_btn)
 
         self._counter_label = QLabel()
         self._counter_label.setAlignment(Qt.AlignCenter)
-        self._counter_label.setStyleSheet("font-size: 13px; font-weight: bold;")
+        self._counter_label.setStyleSheet("font-size: 13px; font-weight: 600;")
         nav.addWidget(self._counter_label, 1)
 
-        self._next_btn = QPushButton("Next ->")
+        self._next_btn = QPushButton("Next →")
         self._next_btn.clicked.connect(self._next)
         nav.addWidget(self._next_btn)
 
@@ -959,6 +1411,10 @@ class ReviewDialog(QDialog):
         nav.addWidget(close_btn)
 
         layout.addLayout(nav)
+
+        QShortcut(QKeySequence(Qt.Key_Left), self, self._prev)
+        QShortcut(QKeySequence(Qt.Key_Right), self, self._next)
+        QShortcut(QKeySequence(Qt.Key_Return), self, self._on_action)
 
     def _show_current(self):
         if not self._items or self._index >= len(self._items):
@@ -996,7 +1452,7 @@ class ReviewDialog(QDialog):
 
         override_note = ""
         if raw_cat and raw_cat != final_cat:
-            override_note = f"\nOverridden: {raw_cat} -> {final_cat}"
+            override_note = f"\nOverridden: {raw_cat} → {final_cat}"
 
         self._info_label.setText(
             f"Category: {final_cat}\n"
@@ -1012,36 +1468,30 @@ class ReviewDialog(QDialog):
         if idx >= 0:
             self._cat_combo.setCurrentIndex(idx)
 
-        self._action_btn.setText("Keep")
-        self._action_btn.setStyleSheet(
-            "background-color: #1a5c2a; border-color: #2a8c3a; font-weight: bold;"
-        )
-        self._action_btn.setToolTip("Leave the file in its current category")
-        self._action_is_reassign = False
-
+        self._set_action_mode(reassign=False)
         self._counter_label.setText(f"{self._index + 1} / {len(self._items)}")
         self._prev_btn.setEnabled(self._index > 0)
         self._next_btn.setEnabled(self._index < len(self._items) - 1)
+
+    def _set_action_mode(self, reassign: bool):
+        self._action_is_reassign = reassign
+        if reassign:
+            self._action_btn.setText("Reassign & Move")
+            self._action_btn.setObjectName("reviewBtn")
+            self._action_btn.setToolTip("Move file to the selected category and remember override")
+        else:
+            self._action_btn.setText("Keep")
+            self._action_btn.setObjectName("startBtn")
+            self._action_btn.setToolTip("Leave the file in its current category")
+        self._action_btn.style().unpolish(self._action_btn)
+        self._action_btn.style().polish(self._action_btn)
 
     def _on_combo_changed(self):
         if self._index >= len(self._items):
             return
         current_cat = self._items[self._index]["category"]
         selected = self._cat_combo.currentText()
-        if selected != current_cat:
-            self._action_btn.setText("Reassign")
-            self._action_btn.setStyleSheet(
-                "background-color: #4a3a1a; border-color: #6a5a2a; font-weight: bold;"
-            )
-            self._action_btn.setToolTip("Move file to the category selected above")
-            self._action_is_reassign = True
-        else:
-            self._action_btn.setText("Keep")
-            self._action_btn.setStyleSheet(
-                "background-color: #1a5c2a; border-color: #2a8c3a; font-weight: bold;"
-            )
-            self._action_btn.setToolTip("Leave the file in its current category")
-            self._action_is_reassign = False
+        self._set_action_mode(reassign=(selected != current_cat))
 
     def _on_action(self):
         if self._action_is_reassign:
@@ -1137,17 +1587,21 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Phat Doinks")
-        self.setMinimumSize(1000, 700)
-        self.resize(1220, 820)
+        self.setMinimumSize(1020, 740)
+        self.resize(1240, 860)
+        self.setAcceptDrops(True)
 
         self._meme_dir: Path | None = None
         self._config: AppConfig | None = None
         self._state: StateStore | None = None
         self._bus: EventBus | None = None
         self._signals = WorkerSignals()
+        self._probe_signals = ProbeSignals()
         self._worker = SortWorker(self._signals)
         self._review_items: list[dict] = []
         self._current_run_dry = False
+        self._probe_seq = 0
+        self._detect_seq = 0
 
         self._signals.file_processed.connect(self._on_file_processed)
         self._signals.progress_update.connect(self._on_progress_update)
@@ -1155,108 +1609,155 @@ class MainWindow(QMainWindow):
         self._signals.run_complete.connect(self._on_run_complete)
         self._signals.error.connect(self._on_error)
 
-        self._setup_ui()
-        self._apply_dark_theme()
+        self._probe_signals.server_probed.connect(self._on_server_probed)
+        self._probe_signals.servers_detected.connect(self._on_servers_detected)
 
-    def _apply_dark_theme(self):
-        self.setStyleSheet("""
-            QMainWindow { background-color: #1e1e1e; }
-            QWidget { background-color: #1e1e1e; color: #e0e0e0; }
-            QGroupBox {
-                border: 1px solid #444;
-                border-radius: 4px;
-                margin-top: 8px;
-                padding-top: 8px;
-                font-weight: bold;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 4px;
-            }
-            QPushButton {
-                background-color: #2d2d2d;
-                border: 1px solid #555;
-                border-radius: 4px;
-                padding: 6px 14px;
-                color: #e0e0e0;
-            }
-            QPushButton:hover { background-color: #3d3d3d; }
-            QPushButton:pressed { background-color: #4d4d4d; }
-            QPushButton:disabled { color: #666; background-color: #222; }
-            QPushButton#startBtn {
-                background-color: #1a5c2a;
-                border-color: #2a8c3a;
-                font-weight: bold;
-            }
-            QPushButton#startBtn:hover { background-color: #2a7c3a; }
-            QPushButton#stopBtn {
-                background-color: #6c1a1a;
-                border-color: #8c2a2a;
-            }
-            QPushButton#stopBtn:hover { background-color: #8c2a2a; }
-            QPushButton#undoBtn {
-                background-color: #4a3a1a;
-                border-color: #6a5a2a;
-            }
-            QPushButton#undoBtn:hover { background-color: #6a5a2a; }
-            QProgressBar {
-                border: 1px solid #555;
-                border-radius: 4px;
-                text-align: center;
-                background-color: #2d2d2d;
-                color: #e0e0e0;
-                height: 22px;
-            }
-            QProgressBar::chunk {
-                background-color: #3a7a4a;
-                border-radius: 3px;
-            }
-            QTableWidget {
-                background-color: #1a1a1a;
-                gridline-color: #333;
-                border: 1px solid #444;
-            }
-            QTableWidget::item { padding: 2px 6px; }
-            QHeaderView::section {
-                background-color: #2d2d2d;
-                border: 1px solid #444;
-                padding: 4px;
-                font-weight: bold;
-            }
-            QComboBox, QSpinBox, QLineEdit {
-                background-color: #2d2d2d;
-                border: 1px solid #555;
-                border-radius: 4px;
-                padding: 4px;
-                color: #e0e0e0;
-            }
-            QComboBox::drop-down { border: none; }
-            QSplitter::handle { background-color: #444; }
-            QLabel#statsLabel { font-size: 13px; }
-        """)
+        self._setup_ui()
+        self.setStyleSheet(_DARK_STYLESHEET)
 
     def _setup_ui(self):
         central = QWidget()
         self.setCentralWidget(central)
         main_layout = QVBoxLayout(central)
-        main_layout.setSpacing(8)
+        main_layout.setContentsMargins(14, 12, 14, 12)
+        main_layout.setSpacing(10)
 
-        # === Top bar: folder selection ===
-        top_bar = QHBoxLayout()
+        # =====================================================================
+        # Card 1: Meme Folder Bar
+        # =====================================================================
+        folder_card = QFrame()
+        folder_card.setObjectName("card")
+        folder_row = QHBoxLayout(folder_card)
+        folder_row.setContentsMargins(14, 10, 14, 10)
+        folder_row.setSpacing(10)
 
-        self._folder_label = QLabel("No folder selected")
-        self._folder_label.setStyleSheet("font-size: 12px; color: #aaa;")
-        top_bar.addWidget(self._folder_label, 1)
+        folder_info = QVBoxLayout()
+        folder_info.setSpacing(2)
+        self._folder_label = QLabel("No folder selected — click Browse or drop a folder here")
+        self._folder_label.setObjectName("folderPath")
+        self._folder_summary = QLabel("Ready to organize images & videos into category folders")
+        self._folder_summary.setObjectName("muted")
+        folder_info.addWidget(self._folder_label)
+        folder_info.addWidget(self._folder_summary)
+        folder_row.addLayout(folder_info, 1)
 
-        browse_btn = QPushButton("Browse...")
+        browse_btn = QPushButton("Browse Folder...")
+        browse_btn.setObjectName("accentBtn")
         browse_btn.clicked.connect(self._browse_folder)
-        top_bar.addWidget(browse_btn)
+        folder_row.addWidget(browse_btn)
 
-        main_layout.addLayout(top_bar)
+        self._open_folder_btn = QPushButton("Open Folder")
+        self._open_folder_btn.setEnabled(False)
+        self._open_folder_btn.clicked.connect(self._open_folder_in_fm)
+        folder_row.addWidget(self._open_folder_btn)
 
-        # === Controls bar ===
+        main_layout.addWidget(folder_card)
+
+        # =====================================================================
+        # Card 2: Model & Backend Configuration
+        # =====================================================================
+        model_card = QFrame()
+        model_card.setObjectName("card")
+        model_grid = QVBoxLayout(model_card)
+        model_grid.setContentsMargins(14, 10, 14, 10)
+        model_grid.setSpacing(8)
+
+        # Row 1: Backend + Specific Model Selector + Refresh + Detect Local
+        row1 = QHBoxLayout()
+        row1.setSpacing(8)
+
+        row1.addWidget(QLabel("Backend:"))
+        self._backend_combo = QComboBox()
+        for label, value in _BACKEND_OPTIONS:
+            self._backend_combo.addItem(label, value)
+        self._backend_combo.setMinimumWidth(220)
+        self._backend_combo.currentIndexChanged.connect(self._on_backend_changed)
+        row1.addWidget(self._backend_combo)
+
+        row1.addSpacing(6)
+        row1.addWidget(QLabel("Model:"))
+        self._model_combo = QComboBox()
+        self._model_combo.setEditable(True)
+        self._model_combo.setMinimumWidth(270)
+        self._model_combo.setToolTip(
+            "Choose a detected model from the dropdown or type any exact model name."
+        )
+        row1.addWidget(self._model_combo, 1)
+
+        self._refresh_models_btn = QPushButton("Refresh")
+        self._refresh_models_btn.setToolTip("Fetch available models from the configured local server")
+        self._refresh_models_btn.clicked.connect(self._trigger_current_server_probe)
+        row1.addWidget(self._refresh_models_btn)
+
+        self._detect_local_btn = QPushButton("Detect Local")
+        self._detect_local_btn.setObjectName("accentBtn")
+        self._detect_local_btn.setToolTip(
+            "Auto-detect running local AI servers (Ollama, LM Studio, llama.cpp, vLLM, KoboldCPP)"
+        )
+        self._detect_local_btn.clicked.connect(self._detect_local_servers)
+        row1.addWidget(self._detect_local_btn)
+
+        model_grid.addLayout(row1)
+
+        # Row 2: Contextual Connection Strip (Local URL vs Cloud API Key) + Status Pill
+        row2 = QHBoxLayout()
+        row2.setSpacing(8)
+
+        self._conn_stack = QStackedWidget()
+        self._conn_stack.setMaximumHeight(34)
+
+        # Page 0: Cloud API Key (OpenAI / Claude)
+        key_page = QWidget()
+        key_layout = QHBoxLayout(key_page)
+        key_layout.setContentsMargins(0, 0, 0, 0)
+        key_layout.setSpacing(8)
+        key_layout.addWidget(QLabel("API Key:"))
+        self._api_key_edit = QLineEdit()
+        self._api_key_edit.setPlaceholderText("Paste OPENAI_API_KEY (session only — never saved)")
+        self._api_key_edit.setEchoMode(QLineEdit.Password)
+        self._api_key_edit.textChanged.connect(self._update_cloud_status_pill)
+        key_layout.addWidget(self._api_key_edit, 1)
+
+        self._toggle_key_btn = QPushButton("Show")
+        self._toggle_key_btn.setCheckable(True)
+        self._toggle_key_btn.setFixedWidth(64)
+        self._toggle_key_btn.toggled.connect(self._on_toggle_api_key_visibility)
+        key_layout.addWidget(self._toggle_key_btn)
+        self._conn_stack.addWidget(key_page)
+
+        # Page 1: Local Server URL (Ollama / LM Studio / llama.cpp / vLLM / LAN)
+        url_page = QWidget()
+        url_layout = QHBoxLayout(url_page)
+        url_layout.setContentsMargins(0, 0, 0, 0)
+        url_layout.setSpacing(8)
+        url_layout.addWidget(QLabel("Server URL:"))
+        self._server_url_combo = QComboBox()
+        self._server_url_combo.setEditable(True)
+        self._server_url_combo.setToolTip(
+            "Local or LAN inference endpoint. Press Enter or click Refresh to query models."
+        )
+        self._server_url_combo.activated.connect(self._on_server_url_activated)
+        if self._server_url_combo.lineEdit():
+            self._server_url_combo.lineEdit().returnPressed.connect(
+                self._trigger_current_server_probe
+            )
+        url_layout.addWidget(self._server_url_combo, 1)
+        self._conn_stack.addWidget(url_page)
+
+        row2.addWidget(self._conn_stack, 1)
+
+        self._conn_status_pill = QLabel("Idle")
+        self._conn_status_pill.setObjectName("statusPill")
+        row2.addWidget(self._conn_status_pill)
+
+        model_grid.addLayout(row2)
+        main_layout.addWidget(model_card)
+
+        # =====================================================================
+        # Run Controls Bar
+        # =====================================================================
         controls = QHBoxLayout()
+        controls.setSpacing(8)
 
         controls.addWidget(QLabel("Mode:"))
         self._mode_combo = QComboBox()
@@ -1266,68 +1767,53 @@ class MainWindow(QMainWindow):
 
         self._folder_combo = QComboBox()
         self._folder_combo.setVisible(False)
-        self._folder_combo.setMinimumWidth(180)
+        self._folder_combo.setMinimumWidth(170)
         controls.addWidget(self._folder_combo)
 
-        controls.addSpacing(10)
-
-        controls.addWidget(QLabel("Dry run:"))
-        self._dry_run_check = QCheckBox()
+        controls.addSpacing(8)
+        self._dry_run_check = QCheckBox("Dry run")
+        self._dry_run_check.setToolTip(
+            "Classify and preview without moving any files or modifying databases"
+        )
         controls.addWidget(self._dry_run_check)
 
+        controls.addSpacing(6)
         controls.addWidget(QLabel("Limit:"))
         self._limit_spin = QSpinBox()
         self._limit_spin.setRange(0, 999999)
         self._limit_spin.setSpecialValueText("All")
+        self._limit_spin.setFixedWidth(84)
         controls.addWidget(self._limit_spin)
-
-        controls.addSpacing(10)
-
-        controls.addWidget(QLabel("Backend:"))
-        self._backend_combo = QComboBox()
-        for label, value in _BACKEND_OPTIONS:
-            self._backend_combo.addItem(label, value)
-        self._backend_combo.currentIndexChanged.connect(self._on_backend_changed)
-        controls.addWidget(self._backend_combo)
-
-        self._api_key_edit = QLineEdit()
-        self._api_key_edit.setPlaceholderText("API key (session only)")
-        self._api_key_edit.setEchoMode(QLineEdit.Password)
-        self._api_key_edit.setMinimumWidth(190)
-        self._api_key_edit.setMaximumWidth(250)
-        controls.addWidget(self._api_key_edit)
-
-        self._ollama_model_combo = QComboBox()
-        self._ollama_model_combo.setEditable(True)
-        self._ollama_model_combo.setMinimumWidth(180)
-        self._ollama_model_combo.setVisible(False)
-        controls.addWidget(self._ollama_model_combo)
 
         controls.addStretch()
 
-        self._start_btn = QPushButton("Start")
+        self._start_btn = QPushButton("▶  Start")
         self._start_btn.setObjectName("startBtn")
         self._start_btn.setEnabled(False)
         self._start_btn.clicked.connect(self._start_sort)
         controls.addWidget(self._start_btn)
 
-        self._stop_btn = QPushButton("Stop")
+        self._stop_btn = QPushButton("■  Stop")
         self._stop_btn.setObjectName("stopBtn")
         self._stop_btn.setEnabled(False)
         self._stop_btn.clicked.connect(self._stop_sort)
         controls.addWidget(self._stop_btn)
 
-        self._undo_btn = QPushButton("Undo Last Run")
-        self._undo_btn.setObjectName("undoBtn")
-        self._undo_btn.setEnabled(False)
-        self._undo_btn.clicked.connect(self._undo_last)
-        controls.addWidget(self._undo_btn)
+        div = QFrame()
+        div.setObjectName("divider")
+        div.setFrameShape(QFrame.VLine)
+        controls.addWidget(div)
 
         self._review_btn = QPushButton("Review")
-        self._review_btn.setObjectName("undoBtn")
+        self._review_btn.setObjectName("reviewBtn")
         self._review_btn.setEnabled(False)
         self._review_btn.clicked.connect(self._open_review)
         controls.addWidget(self._review_btn)
+
+        self._undo_btn = QPushButton("Undo")
+        self._undo_btn.setEnabled(False)
+        self._undo_btn.clicked.connect(self._undo_last)
+        controls.addWidget(self._undo_btn)
 
         self._edit_cats_btn = QPushButton("Categories")
         self._edit_cats_btn.setEnabled(False)
@@ -1341,33 +1827,43 @@ class MainWindow(QMainWindow):
 
         main_layout.addLayout(controls)
 
-        # === Progress bar ===
+        # =====================================================================
+        # Progress Bar + Stats
+        # =====================================================================
+        progress_col = QVBoxLayout()
+        progress_col.setSpacing(4)
+
         self._progress_bar = QProgressBar()
         self._progress_bar.setFormat("%v / %m  (%p%)")
         self._progress_bar.setValue(0)
-        main_layout.addWidget(self._progress_bar)
+        progress_col.addWidget(self._progress_bar)
 
-        # === Stats line ===
         self._stats_label = QLabel("Ready")
         self._stats_label.setObjectName("statsLabel")
-        main_layout.addWidget(self._stats_label)
+        progress_col.addWidget(self._stats_label)
 
-        # === Main content ===
+        main_layout.addLayout(progress_col)
+
+        # =====================================================================
+        # Workspace Splitter: Preview + Category Table | Activity Log
+        # =====================================================================
         splitter = QSplitter(Qt.Vertical)
 
         top_widget = QWidget()
         top_layout = QHBoxLayout(top_widget)
         top_layout.setContentsMargins(0, 0, 0, 0)
+        top_layout.setSpacing(10)
 
-        preview_group = QGroupBox("Current Image")
+        preview_group = QGroupBox("Preview")
         preview_layout = QVBoxLayout(preview_group)
+        preview_layout.setSpacing(6)
         self._image_preview = ImagePreview()
         self._image_name_label = QLabel("")
         self._image_name_label.setAlignment(Qt.AlignCenter)
-        self._image_name_label.setStyleSheet("color: #aaa; font-size: 11px;")
+        self._image_name_label.setObjectName("muted")
         self._image_result_label = QLabel("")
         self._image_result_label.setAlignment(Qt.AlignCenter)
-        self._image_result_label.setStyleSheet("font-size: 12px; font-weight: bold;")
+        self._image_result_label.setStyleSheet("font-size: 13px; font-weight: 600;")
         preview_layout.addWidget(self._image_preview, 1)
         preview_layout.addWidget(self._image_name_label)
         preview_layout.addWidget(self._image_result_label)
@@ -1381,15 +1877,56 @@ class MainWindow(QMainWindow):
 
         splitter.addWidget(top_widget)
 
-        log_group = QGroupBox("Log")
+        log_group = QGroupBox("Activity Log")
         log_layout = QVBoxLayout(log_group)
         self._log_panel = LogPanel()
         log_layout.addWidget(self._log_panel)
 
         splitter.addWidget(log_group)
-        splitter.setSizes([400, 250])
+        splitter.setSizes([430, 210])
 
         main_layout.addWidget(splitter, 1)
+
+        # Initialize default control visibility before a folder is opened
+        self._sync_backend_controls(trigger_probe=False)
+
+    # -------------------------------------------------------------------------
+    # Drag-and-drop folder loading
+    # -------------------------------------------------------------------------
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            for url in event.mimeData().urls():
+                if url.isLocalFile() and Path(url.toLocalFile()).is_dir():
+                    event.acceptProposedAction()
+                    return
+        event.ignore()
+
+    def dropEvent(self, event):
+        for url in event.mimeData().urls():
+            if url.isLocalFile():
+                p = Path(url.toLocalFile())
+                if p.is_dir():
+                    self._load_folder(p)
+                    return
+
+    # -------------------------------------------------------------------------
+    # Helpers
+    # -------------------------------------------------------------------------
+    def _set_status_pill(self, text: str, tone: str = "neutral", tooltip: str = ""):
+        styles = {
+            "neutral": ("#252b37", "#9aa6be"),
+            "ok": ("#153928", "#6ee7b7"),
+            "warn": ("#3d2e14", "#fcd34d"),
+            "error": ("#421b20", "#fca5a5"),
+            "info": ("#1b3154", "#93c5fd"),
+        }
+        bg, fg = styles.get(tone, styles["neutral"])
+        self._conn_status_pill.setText(text)
+        self._conn_status_pill.setToolTip(tooltip)
+        self._conn_status_pill.setStyleSheet(
+            f"padding: 3px 10px; border-radius: 10px; font-size: 11px; "
+            f"font-weight: 600; background-color: {bg}; color: {fg};"
+        )
 
     def _media_exts(self) -> set[str]:
         if not self._config:
@@ -1403,66 +1940,295 @@ class MainWindow(QMainWindow):
     def _refresh_folder_views(self):
         if not self._meme_dir or not self._config:
             return
-        self._category_table.load_initial_counts(
+        sorted_count = self._category_table.load_initial_counts(
             self._meme_dir, self._config, self._media_exts()
         )
+        unsorted_count = len(collect_unsorted(self._meme_dir, self._config))
+        cat_count = len(self._config.categories)
+        self._folder_summary.setText(
+            f"{unsorted_count} unsorted  ·  {sorted_count} sorted  ·  "
+            f"{cat_count} categories  ·  filenames: {self._config.processing.filename_mode}"
+        )
+
         self._folder_combo.clear()
         for cat in sorted(self._config.categories.keys()) + [self._config.non_meme_folder]:
             cat_dir = category_folder(self._meme_dir, cat, self._config)
             if cat_dir.is_dir():
                 self._folder_combo.addItem(cat)
 
-    def _refresh_ollama_toolbar_models(self):
-        if not self._config:
-            return
-        import requests
-
-        current = self._config.ollama.model
-        self._ollama_model_combo.clear()
-        try:
-            endpoint = self._config.ollama.endpoint.rstrip("/")
-            resp = requests.get(f"{endpoint}/api/tags", timeout=1.5)
-            resp.raise_for_status()
-            models = [m.get("name", "") for m in resp.json().get("models", []) if m.get("name")]
-            for name in sorted(models):
-                self._ollama_model_combo.addItem(name, name)
-        except Exception:
-            pass
-
-        idx = self._ollama_model_combo.findText(current)
-        if idx >= 0:
-            self._ollama_model_combo.setCurrentIndex(idx)
-        else:
-            if self._ollama_model_combo.count() == 0:
-                self._ollama_model_combo.addItem(current, current)
-            self._ollama_model_combo.setCurrentText(current)
-
-    def _sync_backend_controls(self):
-        if not self._config:
-            return
-        backend = self._backend_combo.currentData()
+    def _populate_server_url_presets(self, backend: str):
+        self._server_url_combo.blockSignals(True)
+        self._server_url_combo.clear()
         if backend == "ollama":
-            self._api_key_edit.setVisible(False)
-            self._ollama_model_combo.setVisible(True)
-            self._refresh_ollama_toolbar_models()
-        elif backend == "claude":
-            self._ollama_model_combo.setVisible(False)
-            self._api_key_edit.setVisible(True)
-            self._api_key_edit.setPlaceholderText("ANTHROPIC_API_KEY (session only)")
-            key = self._config.claude.api_key or os.environ.get("ANTHROPIC_API_KEY", "")
-            self._api_key_edit.setText(key)
+            current = self._config.ollama.endpoint if self._config else "http://localhost:11434"
+            self._server_url_combo.addItem("http://localhost:11434  (Ollama default)", "http://localhost:11434")
+            if current and current.rstrip("/") != "http://localhost:11434":
+                self._server_url_combo.addItem(current, current)
+                self._server_url_combo.setCurrentIndex(1)
+            else:
+                self._server_url_combo.setCurrentIndex(0)
         else:
-            self._ollama_model_combo.setVisible(False)
-            self._api_key_edit.setVisible(True)
-            self._api_key_edit.setPlaceholderText("OPENAI_API_KEY (session only)")
-            key = self._config.openai.api_key or os.environ.get("OPENAI_API_KEY", "")
-            self._api_key_edit.setText(key)
+            current = self._config.local.base_url if self._config else "http://localhost:1234/v1"
+            matched = -1
+            for i, (label, url) in enumerate(LOCAL_SERVER_PRESETS):
+                self._server_url_combo.addItem(f"{url}  ({label})", url)
+                if current and current.rstrip("/") == url.rstrip("/"):
+                    matched = i
+            if matched >= 0:
+                self._server_url_combo.setCurrentIndex(matched)
+            elif current:
+                self._server_url_combo.addItem(current, current)
+                self._server_url_combo.setCurrentIndex(self._server_url_combo.count() - 1)
+        self._server_url_combo.blockSignals(False)
 
+    def _update_cloud_status_pill(self):
+        backend = self._backend_combo.currentData()
+        if backend not in ("openai", "claude"):
+            return
+        if self._api_key_edit.text().strip():
+            self._set_status_pill("● Key ready", "ok", "Key will be used in memory only (not saved)")
+        elif backend == "openai":
+            self._set_status_pill(
+                "● Key required", "warn", "Paste your OpenAI API key or set OPENAI_API_KEY"
+            )
+        else:
+            self._set_status_pill(
+                "● Key required", "warn", "Paste your Anthropic API key or set ANTHROPIC_API_KEY"
+            )
+
+    def _on_toggle_api_key_visibility(self, checked: bool):
+        self._api_key_edit.setEchoMode(QLineEdit.Normal if checked else QLineEdit.Password)
+        self._toggle_key_btn.setText("Hide" if checked else "Show")
+
+    def _sync_backend_controls(self, *, trigger_probe: bool = True):
+        backend = self._backend_combo.currentData()
+
+        if backend in ("ollama", "local"):
+            self._conn_stack.setCurrentIndex(1)
+            self._refresh_models_btn.setVisible(True)
+            self._populate_server_url_presets(backend)
+
+            current_model = ""
+            if self._config:
+                current_model = (
+                    self._config.ollama.model if backend == "ollama" else self._config.local.model
+                )
+            _populate_model_combo(self._model_combo, [], current_model)
+            if not current_model and self._model_combo.lineEdit():
+                self._model_combo.lineEdit().setPlaceholderText(
+                    "Click Refresh / Detect Local or type model name..."
+                )
+
+            if trigger_probe:
+                self._trigger_current_server_probe()
+            else:
+                self._set_status_pill("Click Refresh to list models", "neutral")
+        elif backend == "claude":
+            self._conn_stack.setCurrentIndex(0)
+            self._refresh_models_btn.setVisible(False)
+            self._api_key_edit.setPlaceholderText(
+                "Paste ANTHROPIC_API_KEY (session only — never saved)"
+            )
+            current_model = (
+                self._config.claude.model if self._config else CLAUDE_MODEL_SUGGESTIONS[0]
+            )
+            models = [DiscoveredModel(id=m) for m in CLAUDE_MODEL_SUGGESTIONS]
+            _populate_model_combo(self._model_combo, models, current_model)
+            key = (
+                (self._config.claude.api_key if self._config else "")
+                or os.environ.get("ANTHROPIC_API_KEY", "")
+            )
+            self._api_key_edit.setText(key)
+            self._update_cloud_status_pill()
+        else:
+            self._conn_stack.setCurrentIndex(0)
+            self._refresh_models_btn.setVisible(False)
+            self._api_key_edit.setPlaceholderText(
+                "Paste OPENAI_API_KEY (session only — never saved)"
+            )
+            current_model = (
+                self._config.openai.model if self._config else OPENAI_MODEL_SUGGESTIONS[0]
+            )
+            models = [DiscoveredModel(id=m) for m in OPENAI_MODEL_SUGGESTIONS]
+            _populate_model_combo(self._model_combo, models, current_model)
+            key = (
+                (self._config.openai.api_key if self._config else "")
+                or os.environ.get("OPENAI_API_KEY", "")
+            )
+            self._api_key_edit.setText(key)
+            self._update_cloud_status_pill()
+
+    def _on_server_url_activated(self):
+        self._trigger_current_server_probe()
+
+    def _trigger_current_server_probe(self):
+        backend = self._backend_combo.currentData()
+        if backend not in ("ollama", "local"):
+            return
+        url = _combo_selected_value(self._server_url_combo)
+        if not url:
+            return
+
+        if self._config:
+            if backend == "ollama":
+                self._config.ollama.endpoint = url
+            else:
+                self._config.local.base_url = url
+
+        self._probe_seq += 1
+        seq = self._probe_seq
+        self._set_status_pill("● Checking...", "info", f"Querying {url}")
+
+        def _worker():
+            if backend == "ollama":
+                srv = probe_ollama(url, timeout=2.0)
+            else:
+                srv = probe_openai_compatible(url, name="Local Server", timeout=2.0)
+            self._probe_signals.server_probed.emit(seq, srv)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_server_probed(self, seq: int, srv: DiscoveredServer):
+        if seq != self._probe_seq:
+            return
+        active_backend = self._backend_combo.currentData()
+        if active_backend != srv.backend:
+            return
+
+        if srv.ok:
+            current = _combo_selected_value(self._model_combo)
+            best = pick_best_model(srv.models, current)
+            _populate_model_combo(self._model_combo, srv.models, best)
+            if srv.models:
+                vision_count = sum(1 for m in srv.models if m.likely_vision)
+                extra = f" ({vision_count} vision)" if vision_count else ""
+                self._set_status_pill(
+                    f"● Connected · {len(srv.models)} model(s){extra}",
+                    "ok",
+                    f"Reachable at {srv.endpoint}",
+                )
+            else:
+                self._set_status_pill(
+                    "● Connected · 0 models",
+                    "warn",
+                    f"{srv.endpoint} is reachable, but no models are loaded/pulled yet.",
+                )
+        else:
+            self._set_status_pill(
+                "● Offline",
+                "error",
+                f"Could not reach {srv.endpoint}: {srv.error}",
+            )
+
+    def _detect_local_servers(self):
+        self._detect_seq += 1
+        seq = self._detect_seq
+        self._detect_local_btn.setEnabled(False)
+        self._set_status_pill("● Scanning localhost...", "info")
+
+        ollama_url = self._config.ollama.endpoint if self._config else "http://localhost:11434"
+        local_url = self._config.local.base_url if self._config else None
+
+        def _worker():
+            servers = detect_local_servers(
+                ollama_endpoint=ollama_url,
+                local_base_url=local_url,
+                timeout=1.2,
+            )
+            self._probe_signals.servers_detected.emit(seq, servers)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _apply_detected_server(self, srv: DiscoveredServer, chosen_model: str):
+        idx = self._backend_combo.findData(srv.backend)
+        self._backend_combo.blockSignals(True)
+        if idx >= 0:
+            self._backend_combo.setCurrentIndex(idx)
+        self._backend_combo.blockSignals(False)
+
+        if self._config:
+            self._config.backend = srv.backend
+            if srv.backend == "ollama":
+                self._config.ollama.endpoint = srv.endpoint
+                if chosen_model:
+                    self._config.ollama.model = chosen_model
+            else:
+                self._config.local.base_url = srv.endpoint
+                if chosen_model:
+                    self._config.local.model = chosen_model
+
+        self._conn_stack.setCurrentIndex(1)
+        self._refresh_models_btn.setVisible(True)
+        self._populate_server_url_presets(srv.backend)
+        best = chosen_model or pick_best_model(srv.models)
+        _populate_model_combo(self._model_combo, srv.models, best)
+
+        if srv.models:
+            self._set_status_pill(
+                f"● {srv.name} · {len(srv.models)} model(s)",
+                "ok",
+                f"Connected to {srv.endpoint}",
+            )
+            self._log_panel.log(
+                f"Detected {srv.name} at {srv.endpoint} — selected '{best}' "
+                f"({len(srv.models)} model(s) available).",
+                "#6ee7b7",
+            )
+        else:
+            self._set_status_pill(
+                f"● {srv.name} · 0 models",
+                "warn",
+                f"Server reachable at {srv.endpoint}, but no models are loaded.",
+            )
+            self._log_panel.log(
+                f"Detected {srv.name} at {srv.endpoint}, but no models are loaded yet.",
+                "#fcd34d",
+            )
+
+    def _on_servers_detected(self, seq: int, servers: list):
+        if seq != self._detect_seq:
+            return
+        self._detect_local_btn.setEnabled(True)
+
+        if not servers:
+            self._set_status_pill(
+                "● No local server found",
+                "warn",
+                "Checked Ollama (:11434), LM Studio (:1234), llama.cpp (:8080), vLLM (:8000), KoboldCPP (:5001)",
+            )
+            self._log_panel.log(
+                "No local AI servers detected on localhost "
+                "(checked Ollama :11434, LM Studio :1234, llama.cpp :8080, vLLM :8000, KoboldCPP :5001).",
+                "#fcd34d",
+            )
+            return
+
+        total_models = sum(len(s.models) for s in servers)
+        if len(servers) == 1 and total_models <= 1:
+            srv = servers[0]
+            chosen = srv.models[0].id if srv.models else ""
+            self._apply_detected_server(srv, chosen)
+            return
+
+        dialog = DetectedServersDialog(servers, parent=self)
+        if dialog.exec() == QDialog.Accepted:
+            choice = dialog.get_choice()
+            if choice:
+                srv, model_id = choice
+                self._apply_detected_server(srv, model_id)
+
+    # -------------------------------------------------------------------------
+    # Folder loading & actions
+    # -------------------------------------------------------------------------
     def _browse_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Select Meme Folder")
         if not folder:
             return
         self._load_folder(Path(folder))
+
+    def _open_folder_in_fm(self):
+        if self._meme_dir and self._meme_dir.exists():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._meme_dir)))
 
     def _load_folder(self, meme_dir: Path):
         if self._state:
@@ -1482,44 +2248,38 @@ class MainWindow(QMainWindow):
         self._backend_combo.blockSignals(True)
         self._backend_combo.setCurrentIndex(idx if idx >= 0 else 0)
         self._backend_combo.blockSignals(False)
-        self._sync_backend_controls()
+        self._sync_backend_controls(trigger_probe=True)
 
+        self._open_folder_btn.setEnabled(True)
         self._start_btn.setEnabled(True)
         self._undo_btn.setEnabled(True)
         self._edit_cats_btn.setEnabled(True)
         self._settings_btn.setEnabled(True)
 
-        self._log_panel.log(f"Loaded: {meme_dir}", "#88cc88")
+        self._log_panel.log(f"Loaded: {meme_dir}", "#6ee7b7")
         if created_cfg or created_cats:
-            self._log_panel.log("Initialized default .meme-sorter/ config files.", "#88cc88")
+            self._log_panel.log("Initialized default .meme-sorter/ config files.", "#6ee7b7")
         self._log_panel.log(
-            f"Backend: {self._config.backend} ({get_backend_model(self._config)}) | "
+            f"Backend: {self._config.backend} ({get_backend_model(self._config) or 'unset'})  ·  "
             f"Categories: {len(self._config.categories)}",
-            "#8888cc",
+            "#93c5fd",
         )
 
     def _on_mode_changed(self, index: int):
         self._folder_combo.setVisible(index == 2)
 
     def _on_backend_changed(self, index: int):
+        if self._config:
+            self._config.backend = self._backend_combo.currentData()
+        self._sync_backend_controls(trigger_probe=True)
+
+    def _apply_toolbar_to_config(self) -> bool:
+        """Sync active toolbar backend/model/endpoint/key into self._config. Returns False if invalid."""
         if not self._config:
-            return
-        self._config.backend = self._backend_combo.currentData()
-        self._sync_backend_controls()
-
-    def _start_sort(self):
-        if not self._meme_dir or not self._config or not self._state:
-            return
-        if self._worker.is_running():
-            return
-
-        self._bus = EventBus()
-        self._bus.subscribe(FileProcessed, lambda e: self._signals.file_processed.emit(e))
-        self._bus.subscribe(ProgressUpdate, lambda e: self._signals.progress_update.emit(e))
-        self._bus.subscribe(RunStarted, lambda e: self._signals.run_started.emit(e))
-        self._bus.subscribe(RunComplete, lambda e: self._signals.run_complete.emit(e))
+            return False
 
         backend = self._backend_combo.currentData()
+        model = _combo_selected_value(self._model_combo)
         self._config.backend = backend
 
         if backend == "openai":
@@ -1530,11 +2290,12 @@ class MainWindow(QMainWindow):
             )
             if not api_key:
                 self._log_panel.log(
-                    "No OpenAI API key provided. Paste one or set OPENAI_API_KEY.", "#f04040"
+                    "No OpenAI API key provided. Paste one above or set OPENAI_API_KEY.", "#fca5a5"
                 )
-                return
+                return False
             self._config.openai.api_key = api_key
-            self._log_panel.log(f"Using: OpenAI ({self._config.openai.model})", "#8888cc")
+            if model:
+                self._config.openai.model = model
         elif backend == "claude":
             api_key = (
                 self._api_key_edit.text().strip()
@@ -1543,19 +2304,66 @@ class MainWindow(QMainWindow):
             )
             if not api_key:
                 self._log_panel.log(
-                    "No Anthropic API key provided. Paste one or set ANTHROPIC_API_KEY.", "#f04040"
+                    "No Anthropic API key provided. Paste one above or set ANTHROPIC_API_KEY.",
+                    "#fca5a5",
                 )
-                return
+                return False
             self._config.claude.api_key = api_key
-            self._log_panel.log(f"Using: Claude ({self._config.claude.model})", "#8888cc")
+            if model:
+                self._config.claude.model = model
+        elif backend == "local":
+            url = _combo_selected_value(self._server_url_combo)
+            if url:
+                self._config.local.base_url = url
+            self._config.local.model = model
+            if not model:
+                self._log_panel.log(
+                    "No local model selected. Click Refresh or Detect Local, or type a model name.",
+                    "#fca5a5",
+                )
+                return False
         else:
-            selected_model = self._ollama_model_combo.currentText().strip()
-            if selected_model:
-                self._config.ollama.model = selected_model
+            url = _combo_selected_value(self._server_url_combo)
+            if url:
+                self._config.ollama.endpoint = url
+            if not model:
+                self._log_panel.log(
+                    "No Ollama model selected. Click Refresh or type a model name.", "#fca5a5"
+                )
+                return False
+            self._config.ollama.model = model
+
+        return True
+
+    def _start_sort(self):
+        if not self._meme_dir or not self._config or not self._state:
+            return
+        if self._worker.is_running():
+            return
+        if not self._apply_toolbar_to_config():
+            return
+
+        # Persist chosen backend / model / server URL (never writes transient API keys)
+        save_config(self._meme_dir, self._config, preserve_stored_keys=True)
+
+        self._bus = EventBus()
+        self._bus.subscribe(FileProcessed, lambda e: self._signals.file_processed.emit(e))
+        self._bus.subscribe(ProgressUpdate, lambda e: self._signals.progress_update.emit(e))
+        self._bus.subscribe(RunStarted, lambda e: self._signals.run_started.emit(e))
+        self._bus.subscribe(RunComplete, lambda e: self._signals.run_complete.emit(e))
+
+        backend = self._config.backend
+        model_name = get_backend_model(self._config)
+        if backend == "ollama":
             self._log_panel.log(
-                f"Using: Ollama ({self._config.ollama.model} @ {self._config.ollama.endpoint})",
-                "#8888cc",
+                f"Using Ollama: {model_name} @ {self._config.ollama.endpoint}", "#93c5fd"
             )
+        elif backend == "local":
+            self._log_panel.log(
+                f"Using Local Server: {model_name} @ {self._config.local.base_url}", "#93c5fd"
+            )
+        else:
+            self._log_panel.log(f"Using {backend.capitalize()}: {model_name}", "#93c5fd")
 
         dry_run = self._dry_run_check.isChecked()
         self._current_run_dry = dry_run
@@ -1567,7 +2375,7 @@ class MainWindow(QMainWindow):
         self._undo_btn.setEnabled(False)
         self._review_btn.setEnabled(False)
         self._review_items = []
-        self._log_panel.log("Starting..." + (" (DRY RUN)" if dry_run else ""), "#f0c040")
+        self._log_panel.log("Starting..." + (" (DRY RUN)" if dry_run else ""), "#fcd34d")
 
         stop = self._worker.stop_event
         if mode == 0:
@@ -1588,14 +2396,14 @@ class MainWindow(QMainWindow):
     def _stop_sort(self):
         self._worker.stop_event.set()
         self._stop_btn.setEnabled(False)
-        self._log_panel.log("Stop requested -- finishing in-flight item(s)...", "#f04040")
+        self._log_panel.log("Stop requested — finishing in-flight item(s)...", "#fca5a5")
 
     def _undo_last(self):
         if not self._state or not self._meme_dir:
             return
         batch = self._state.get_undo_batch()
         if not batch:
-            self._log_panel.log("Nothing to undo.", "#888")
+            self._log_panel.log("Nothing to undo.", "#8f9bb3")
             return
 
         reply = QMessageBox.question(
@@ -1606,7 +2414,7 @@ class MainWindow(QMainWindow):
         )
         if reply == QMessageBox.Yes:
             reverted = run_undo(self._state, meme_dir=self._meme_dir)
-            self._log_panel.log(f"Reverted {reverted} move(s).", "#88cc88")
+            self._log_panel.log(f"Reverted {reverted} move(s).", "#6ee7b7")
             self._refresh_folder_views()
 
     def _edit_categories(self):
@@ -1627,7 +2435,7 @@ class MainWindow(QMainWindow):
             save_categories(self._meme_dir, self._config)
             self._refresh_folder_views()
             self._log_panel.log(
-                f"Categories saved ({len(self._config.categories)} categories).", "#88cc88"
+                f"Categories saved ({len(self._config.categories)} categories).", "#6ee7b7"
             )
 
     def _open_settings(self):
@@ -1637,18 +2445,37 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Busy", "Cannot edit settings while sorting is in progress.")
             return
 
+        # Sync any unsaved toolbar edits into config before opening Settings
+        backend = self._backend_combo.currentData()
+        self._config.backend = backend
+        selected_model = _combo_selected_value(self._model_combo)
+        if backend == "ollama":
+            self._config.ollama.endpoint = _combo_selected_value(self._server_url_combo) or self._config.ollama.endpoint
+            if selected_model:
+                self._config.ollama.model = selected_model
+        elif backend == "local":
+            self._config.local.base_url = _combo_selected_value(self._server_url_combo) or self._config.local.base_url
+            if selected_model:
+                self._config.local.model = selected_model
+        elif backend == "openai" and selected_model:
+            self._config.openai.model = selected_model
+        elif backend == "claude" and selected_model:
+            self._config.claude.model = selected_model
+
         dialog = SettingsDialog(self._config, parent=self)
         if dialog.exec() == QDialog.Accepted:
             settings = dialog.get_settings()
             self._apply_settings(settings)
             save_config(self._meme_dir, self._config, preserve_stored_keys=True)
             save_categories(self._meme_dir, self._config)
-            self._sync_backend_controls()
+            self._sync_backend_controls(trigger_probe=False)
+            self._refresh_folder_views()
             self._log_panel.log(
-                f"Settings saved. Backend: {self._config.backend} ({get_backend_model(self._config)}) | "
-                f"Workers: {self._config.processing.workers} | "
+                f"Settings saved · Backend: {self._config.backend} "
+                f"({get_backend_model(self._config) or 'unset'}) · "
+                f"Workers: {self._config.processing.workers} · "
                 f"Filenames: {self._config.processing.filename_mode}",
-                "#88cc88",
+                "#6ee7b7",
             )
 
     def _apply_settings(self, settings: dict):
@@ -1667,6 +2494,15 @@ class MainWindow(QMainWindow):
         self._config.ollama.max_tokens = ol["max_tokens"]
         self._config.ollama.timeout = ol["timeout"]
         self._config.ollama.retries = ol["retries"]
+
+        lc = settings["local"]
+        self._config.local.base_url = lc["base_url"]
+        self._config.local.model = lc["model"]
+        self._config.local.image_detail = lc["image_detail"]
+        self._config.local.max_tokens = lc["max_tokens"]
+        self._config.local.temperature = lc["temperature"]
+        self._config.local.timeout = lc["timeout"]
+        self._config.local.retries = lc["retries"]
 
         cl = settings["claude"]
         self._config.claude.model = cl["model"]
@@ -1723,41 +2559,41 @@ class MainWindow(QMainWindow):
             self._image_preview._stop_movie()
             self._image_preview.setText(f"[{suffix}]\n{preview_path.name}")
 
-        self._image_name_label.setText(event.path.name[:60])
+        self._image_name_label.setText(event.path.name[:64])
 
         if event.error:
-            self._image_result_label.setText(f"ERROR: {event.error[:45]}")
+            self._image_result_label.setText(f"ERROR: {event.error[:48]}")
             self._image_result_label.setStyleSheet(
-                "font-size: 12px; font-weight: bold; color: #f04040;"
+                "font-size: 13px; font-weight: 600; color: #fca5a5;"
             )
-            self._log_panel.log(f"ERROR [{event.path.name[:40]}]: {event.error}", "#f04040")
+            self._log_panel.log(f"ERROR  {event.path.name[:40]}  —  {event.error}", "#fca5a5")
         elif event.moved:
             self._image_result_label.setText(
-                f"{event.current_category} -> {event.new_category}"
+                f"{event.current_category}  →  {event.new_category}"
             )
             self._image_result_label.setStyleSheet(
-                "font-size: 12px; font-weight: bold; color: #f0c040;"
+                "font-size: 13px; font-weight: 600; color: #fcd34d;"
             )
             self._log_panel.log(
-                f"MOVE {event.path.name[:40]}  [{event.current_category}] -> [{event.new_category}]",
-                "#f0c040",
+                f"MOVE   {event.path.name[:40]}  [{event.current_category}] → [{event.new_category}]",
+                "#fcd34d",
             )
             self._category_table.record_move(event.current_category, event.new_category)
         elif self._current_run_dry and event.current_category != event.new_category:
             self._image_result_label.setText(
-                f"[DRY] {event.current_category} -> {event.new_category}"
+                f"[DRY]  {event.current_category}  →  {event.new_category}"
             )
             self._image_result_label.setStyleSheet(
-                "font-size: 12px; font-weight: bold; color: #55ccdd;"
+                "font-size: 13px; font-weight: 600; color: #67e8f9;"
             )
             self._log_panel.log(
-                f"DRY  {event.path.name[:40]}  [{event.current_category}] -> [{event.new_category}]",
-                "#55ccdd",
+                f"DRY    {event.path.name[:40]}  [{event.current_category}] → [{event.new_category}]",
+                "#67e8f9",
             )
         else:
-            self._image_result_label.setText(f"KEEP {event.new_category}")
+            self._image_result_label.setText(f"KEEP  ·  {event.new_category}")
             self._image_result_label.setStyleSheet(
-                "font-size: 12px; font-weight: bold; color: #88cc88;"
+                "font-size: 13px; font-weight: 600; color: #6ee7b7;"
             )
 
     def _on_progress_update(self, event: ProgressUpdate):
@@ -1769,17 +2605,17 @@ class MainWindow(QMainWindow):
         eta = (event.total - event.current) / rate if rate > 0 else 0
 
         self._stats_label.setText(
-            f"Processing: {event.current}/{event.total}  |  "
-            f"Speed: {rate:.1f}/s  |  "
-            f"Elapsed: {elapsed / 60:.1f}m  |  "
-            f"ETA: {eta / 60:.1f}m"
+            f"Processing {event.current} / {event.total}  ·  "
+            f"{rate:.1f} files/s  ·  "
+            f"Elapsed {_format_duration(elapsed)}  ·  "
+            f"ETA {_format_duration(eta)}"
         )
 
     def _on_run_started(self, event: RunStarted):
         self._progress_bar.setMaximum(max(1, event.total))
         self._progress_bar.setValue(0)
         self._log_panel.log(
-            f"{event.mode.upper()}: {event.total} file(s) to process", "#88cc88"
+            f"{event.mode.upper()}: {event.total} file(s) to process", "#6ee7b7"
         )
 
     def _on_run_complete(self, event: RunComplete):
@@ -1796,19 +2632,19 @@ class MainWindow(QMainWindow):
             self._review_btn.setEnabled(False)
 
         self._stats_label.setText(
-            f"Complete!  Processed: {event.processed}  |  "
-            f"Moved: {event.moved}  |  Kept: {event.kept}  |  "
-            f"Errors: {event.errors}  |  Duration: {event.duration / 60:.1f}m"
+            f"Complete  ·  Processed: {event.processed}  ·  "
+            f"Moved: {event.moved}  ·  Kept: {event.kept}  ·  "
+            f"Errors: {event.errors}  ·  Duration: {_format_duration(event.duration)}"
         )
         self._log_panel.log(
-            f"DONE -- {event.processed} processed, {event.moved} moved, "
-            f"{event.errors} errors in {event.duration / 60:.1f}m",
-            "#88cc88",
+            f"DONE — {event.processed} processed, {event.moved} moved, "
+            f"{event.errors} errors in {_format_duration(event.duration)}",
+            "#6ee7b7",
         )
         if review_count > 0:
             self._log_panel.log(
                 f"Review: {review_count} item(s) flagged (low confidence or overridden).",
-                "#f0c040",
+                "#fcd34d",
             )
         self._refresh_folder_views()
 
@@ -1820,13 +2656,13 @@ class MainWindow(QMainWindow):
         )
         dialog.exec()
         self._refresh_folder_views()
-        self._log_panel.log("Review complete.", "#88cc88")
+        self._log_panel.log("Review complete.", "#6ee7b7")
 
     def _on_error(self, message: str):
         self._start_btn.setEnabled(True)
         self._stop_btn.setEnabled(False)
         self._undo_btn.setEnabled(True)
-        self._log_panel.log(f"FATAL: {message}", "#f04040")
+        self._log_panel.log(f"FATAL: {message}", "#fca5a5")
         self._stats_label.setText(f"Error: {message}")
 
     def closeEvent(self, event):

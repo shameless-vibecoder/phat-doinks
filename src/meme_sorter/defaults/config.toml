@@ -1,4 +1,4 @@
-# Vision backend: "openai", "ollama", or "claude"
+# Vision backend: "openai", "ollama", "local", or "claude"
 backend = "openai"
 
 [openai]
@@ -16,6 +16,16 @@ timeout = 120
 temperature = 0.1
 max_tokens = 700
 retries = 2
+
+[local]
+# OpenAI-compatible local server (LM Studio :1234/v1, llama-server :8080/v1, vLLM :8000/v1)
+base_url = "http://localhost:1234/v1"
+model = ""
+timeout = 120
+temperature = 0.1
+max_tokens = 700
+retries = 2
+image_detail = "low"
 
 [claude]
 model = "claude-haiku-4-5-20251001"

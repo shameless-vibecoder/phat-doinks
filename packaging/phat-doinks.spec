@@ -29,6 +29,7 @@ hiddenimports = [
     "meme_sorter.cli",
     "meme_sorter.config",
     "meme_sorter.core",
+    "meme_sorter.discovery",
     "meme_sorter.events",
     "meme_sorter.gui",
     "meme_sorter.launcher",

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "phat-doinks"
-version = "1.1.0"
+version = "1.2.0"
 description = "Sort your meme collection using AI vision models (OpenAI, Ollama, or Claude)"
 requires-python = ">=3.11"
 license = "MIT"

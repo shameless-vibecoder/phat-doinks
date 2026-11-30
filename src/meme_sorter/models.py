@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 
 
-VALID_BACKENDS = ("openai", "ollama", "claude")
+VALID_BACKENDS = ("openai", "ollama", "local", "claude")
 VALID_FILENAME_MODES = ("id_slug", "slug", "keep")
 
 
@@ -24,6 +24,20 @@ class OllamaConfig:
     temperature: float = 0.1
     max_tokens: int = 700
     retries: int = 2
+
+
+@dataclass
+class LocalOpenAIConfig:
+    """Config for any local OpenAI-compatible server (LM Studio, llama.cpp, vLLM, KoboldCPP)."""
+
+    base_url: str = "http://localhost:1234/v1"
+    model: str = ""
+    api_key: str = ""
+    timeout: int = 120
+    temperature: float = 0.1
+    max_tokens: int = 700
+    retries: int = 2
+    image_detail: str = "low"
 
 
 @dataclass
@@ -68,9 +82,10 @@ class VideoConfig:
 @dataclass
 class AppConfig:
     ollama: OllamaConfig = field(default_factory=OllamaConfig)
+    local: LocalOpenAIConfig = field(default_factory=LocalOpenAIConfig)
     claude: ClaudeConfig = field(default_factory=ClaudeConfig)
     openai: OpenAIConfig = field(default_factory=OpenAIConfig)
-    backend: str = "openai"  # "openai", "ollama", or "claude"
+    backend: str = "openai"  # "openai", "ollama", "local", or "claude"
     processing: ProcessingConfig = field(default_factory=ProcessingConfig)
     video: VideoConfig = field(default_factory=VideoConfig)
     default_category: str = "Shitpost"
