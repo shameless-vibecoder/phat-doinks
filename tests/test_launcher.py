@@ -1,20 +1,25 @@
 """Tests for the standalone GUI-first / CLI-capable launcher."""
 
-from unittest.mock import patch
+import types
+from unittest.mock import MagicMock, patch
 
 from meme_sorter.launcher import dispatch
 
 
 def test_launcher_no_args_starts_gui():
-    with patch("meme_sorter.gui.launch_gui") as mock_gui:
+    fake_gui = types.ModuleType("meme_sorter.gui")
+    fake_gui.launch_gui = MagicMock()
+    with patch.dict("sys.modules", {"meme_sorter.gui": fake_gui}):
         dispatch([])
-    mock_gui.assert_called_once_with(None)
+    fake_gui.launch_gui.assert_called_once_with(None)
 
 
 def test_launcher_dir_arg_starts_gui_on_dir(tmp_path):
-    with patch("meme_sorter.gui.launch_gui") as mock_gui:
+    fake_gui = types.ModuleType("meme_sorter.gui")
+    fake_gui.launch_gui = MagicMock()
+    with patch.dict("sys.modules", {"meme_sorter.gui": fake_gui}):
         dispatch([str(tmp_path)])
-    mock_gui.assert_called_once_with(tmp_path.resolve())
+    fake_gui.launch_gui.assert_called_once_with(tmp_path.resolve())
 
 
 def test_launcher_subcommand_and_flags_dispatch_to_cli():

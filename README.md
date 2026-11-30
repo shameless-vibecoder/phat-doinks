@@ -239,6 +239,11 @@ bash packaging/build-appimage.sh
 PHAT_DOINKS_MODE=onefile pyinstaller --noconfirm --clean packaging/phat-doinks.spec
 ```
 
+## Contributors
+
+- **[shameless-vibecoder](https://github.com/shameless-vibecoder)** — creator & maintainer
+- **Gemini (Google Antigravity)** — v1.1.0 overhaul, packaging, and test suite
+
 ## License
 
 MIT
